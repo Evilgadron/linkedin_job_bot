@@ -1,6 +1,7 @@
 """LinkedIn content search scraper with layered selector fallbacks.
 
 Fixes:
+- Upgraded scroll engine to a height-aware dynamic lazy-load loop
 - Multi-tier CSS selector chains with graceful degradation
 - Randomized viewport, user-agent, and timing fingerprints
 - Proper resource cleanup via try/finally
@@ -17,12 +18,12 @@ import time
 import urllib.parse
 from typing import List
 
-from playwright.sync_api import sync_playwright, Page, Locator
+from playwright.sync_api import sync_playwright, Page, Locator, ViewportSize
 
 from models import ScrapedPost
 
 # --- Randomized fingerprint pools ---
-_VIEWPORTS = [
+_VIEWPORTS: list[ViewportSize] = [
     {"width": 1440, "height": 900},
     {"width": 1366, "height": 768},
     {"width": 1536, "height": 864},
@@ -45,7 +46,7 @@ _CARD_SELECTORS = [
     "div.feed-shared-update-v2",                 # Legacy fallback
     "div[data-urn]",                             # Legacy fallback
     "li.search-content__result",                 # Legacy fallback
-    "article",                                    # Legacy fallback
+    "article",                                   # Legacy fallback
 ]
 
 _NAME_SELECTORS = [
@@ -66,12 +67,37 @@ _BODY_SELECTORS = [
 ]
 
 
-def _human_scroll(page: Page) -> None:
-    """Simulate organic scroll behavior with randomized cadence."""
-    scroll_px = random.randint(300, 900)
-    pause_sec = random.uniform(1.0, 4.0)
-    page.mouse.wheel(0, scroll_px)
-    time.sleep(pause_sec)
+def _scroll_to_infinite_depth(page: Page, max_scroll_attempts: int = 8) -> None:
+    """
+    Monitors the DOM height and pushes structural layout changes down.
+    Ensures the scraper hits a minimum threshold of scroll events to load sufficient posts.
+    """
+    print("[*] Engaging adaptive infinite scroll engine...")
+    
+    try:
+        page.wait_for_selector("body", timeout=15000)
+    except Exception:
+        print("    [⚠️] DOM body not found. Page may be stuck or redirecting.")
+        return
+
+    last_height = page.evaluate("document.body.scrollHeight")
+    
+    for attempt in range(max_scroll_attempts):
+        scroll_distance = random.randint(1400, 1900)
+        page.mouse.wheel(0, scroll_distance)
+        
+        # Human-like dynamic pause to let items materialize
+        page.wait_for_timeout(random.randint(2500, 3500))
+        
+        new_height = page.evaluate("document.body.scrollHeight")
+        print(f"    [+] Scroll step {attempt + 1}/{max_scroll_attempts} completed. (DOM Height: {new_height})")
+        
+        # Only break early if we've already satisfied the minimum 5 scrolls request
+        if new_height == last_height and attempt >= 5:
+            print(f"    [✓] Scroll boundary stabilized at attempt {attempt + 1}")
+            break
+            
+        last_height = new_height
 
 
 def _random_micro_pause() -> None:
@@ -104,7 +130,6 @@ def _extract_name(card: Locator) -> str | None:
         except Exception:
             raw_name = name_loc.inner_text().strip()
     else:
-        # Fallback: first line of the card text
         try:
             first_line = card.inner_text().split("\n")[0]
         except Exception:
@@ -115,16 +140,12 @@ def _extract_name(card: Locator) -> str | None:
     if raw_name:
         if "," in raw_name:
             raw_name = raw_name.split(",")[0]
-        # Remove connection degrees like 1st, 2nd, 3rd, 3rd+
         raw_name = re.sub(r'\s*\b\d(?:st|nd|rd)\+?\b', '', raw_name)
-        # Strip remaining typical words/artifacts
         for token in ("Verified Profile", "Open to work", "•"):
             raw_name = raw_name.replace(token, "")
-        # Strip any trailing plus signs or non-word chars except spaces
         raw_name = re.sub(r'[^\w\s]+$', '', raw_name)
         raw_name = raw_name.strip()
 
-    # Reject garbage names
     if not raw_name or len(raw_name) > 50 or len(raw_name) < 2:
         return None
     if any(tag in raw_name.lower() for tag in ("follow", "promoted", "suggested", "linkedin", "feed post")):
@@ -134,7 +155,6 @@ def _extract_name(card: Locator) -> str | None:
 
 def _extract_post_url(card: Locator, fallback_query_url: str) -> str:
     """Extract the canonical post URL using layered strategies."""
-    # Strategy A: data-urn attribute
     try:
         urn = card.get_attribute("data-urn")
         if urn:
@@ -142,7 +162,6 @@ def _extract_post_url(card: Locator, fallback_query_url: str) -> str:
     except Exception:
         pass
 
-    # Strategy B: direct feed update link
     try:
         links = card.locator("a[href*='/feed/update/']").all()
         if links:
@@ -153,7 +172,6 @@ def _extract_post_url(card: Locator, fallback_query_url: str) -> str:
     except Exception:
         pass
 
-    # Strategy C: activity link
     try:
         links = card.locator("a[href*='/activity/']").all()
         if links:
@@ -164,7 +182,6 @@ def _extract_post_url(card: Locator, fallback_query_url: str) -> str:
     except Exception:
         pass
 
-    # Strategy D: any link containing highlightedUpdateUrn (common in group posts)
     try:
         links = card.locator("a[href*='highlightedUpdateUrn=']").all()
         if links:
@@ -176,7 +193,6 @@ def _extract_post_url(card: Locator, fallback_query_url: str) -> str:
     except Exception:
         pass
 
-    # Strategy E: recruiter profile link as a high-quality fallback
     try:
         links = card.locator("a[href*='/in/']").all()
         if links:
@@ -202,22 +218,14 @@ def _extract_body(card: Locator) -> str:
     else:
         raw = card.inner_text()
 
-    # Clean blank lines
     lines = [line.strip() for line in raw.split("\n") if line.strip()]
     return "\n".join(lines)
 
 
-def fetch_recent_posts(search_query: str) -> List[ScrapedPost]:
+def fetch_recent_posts(page: Page, search_query: str) -> List[ScrapedPost]:
     """
-    Launch headful Chromium, search LinkedIn content, and return
-    structured ScrapedPost instances.
+    Searches LinkedIn content using a pre-existing authenticated browser tab.
     """
-    auth_path = "auth_state.json"
-    if not os.path.exists(auth_path):
-        raise FileNotFoundError(
-            f"Missing {auth_path}. Run auth_generator.py first!"
-        )
-
     encoded_query = urllib.parse.quote(search_query)
     target_url = (
         f"https://www.linkedin.com/search/results/content/"
@@ -231,89 +239,58 @@ def fetch_recent_posts(search_query: str) -> List[ScrapedPost]:
     scraped: list[ScrapedPost] = []
     seen_urls: set[str] = set()
 
-    viewport = random.choice(_VIEWPORTS)
-    user_agent = random.choice(_USER_AGENTS)
+    print(f"[*] Navigating to LinkedIn Search (Past 24h) for: '{search_query}'...")
+    
+    page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
+    page.wait_for_timeout(random.randint(4000, 6000))
 
-    browser = None
-    with sync_playwright() as p:
+    # Forced deep scroll loop execution
+    _scroll_to_infinite_depth(page, max_scroll_attempts=8)
+    page.wait_for_timeout(random.randint(2000, 3000))
+
+    post_cards = []
+    for selector in _CARD_SELECTORS:
+        post_cards = page.locator(selector).all()
+        if post_cards:
+            print(f"[*] Matched card selector: {selector} ({len(post_cards)} cards found)")
+            break
+
+    if not post_cards:
+        print("[⚠️] No post cards found with any selector tier.")
+        return scraped
+
+    for card in post_cards:
         try:
-            browser = p.chromium.launch(headless=False)
-            context = browser.new_context(
-                storage_state=auth_path,
-                viewport=viewport,
-                user_agent=user_agent,
-                locale="en-US",
-                timezone_id="America/New_York",
-            )
-            # Mask Playwright's navigator.webdriver flag
-            context.add_init_script("""
-                Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-            """)
+            _random_micro_pause()
 
-            page = context.new_page()
+            name = _extract_name(card)
+            if name is None:
+                continue
 
-            print(f"[*] Navigating to LinkedIn Search (Past 24h) for: '{search_query}'...")
-            print(f"    Viewport: {viewport['width']}x{viewport['height']} | UA rotated")
-            page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+            post_url = _extract_post_url(card, fallback_url)
+            canonical_url = post_url.split("?")[0]
 
-            # Human-like initial load wait
-            page.wait_for_timeout(random.randint(4000, 7000))
+            if canonical_url in seen_urls:
+                continue
 
-            # Scroll to load dynamic content
-            num_scrolls = random.randint(2, 4)
-            for _ in range(num_scrolls):
-                _human_scroll(page)
-            page.wait_for_timeout(random.randint(2000, 4000))
+            body = _extract_body(card)
+            if len(body) < 100:
+                continue
 
-            # Resolve card containers via tiered selectors
-            post_cards = []
-            for selector in _CARD_SELECTORS:
-                post_cards = page.locator(selector).all()
-                if post_cards:
-                    print(f"[*] Matched card selector: {selector} ({len(post_cards)} cards)")
-                    break
+            try:
+                post = ScrapedPost(
+                    recruiter_name=name,
+                    post_url=canonical_url,
+                    raw_snippet=body,
+                )
+            except ValueError:
+                continue
 
-            if not post_cards:
-                print("[⚠️] No post cards found with any selector tier.")
-                return scraped
+            seen_urls.add(canonical_url)
+            scraped.append(post)
 
-            for card in post_cards:
-                try:
-                    _random_micro_pause()
+        except Exception:
+            continue
 
-                    name = _extract_name(card)
-                    if name is None:
-                        continue
-
-                    post_url = _extract_post_url(card, fallback_url)
-                    canonical_url = post_url.split("?")[0]
-
-                    if canonical_url in seen_urls:
-                        continue
-
-                    body = _extract_body(card)
-                    if len(body) < 100:
-                        continue
-
-                    try:
-                        post = ScrapedPost(
-                            recruiter_name=name,
-                            post_url=canonical_url,
-                            raw_snippet=body,
-                        )
-                    except ValueError:
-                        continue
-
-                    seen_urls.add(canonical_url)
-                    scraped.append(post)
-
-                except Exception:
-                    continue
-
-            print(f"[✓] Captured {len(scraped)} verified post payloads.")
-
-        finally:
-            if browser:
-                browser.close()
-
+    print(f"[✓] Captured {len(scraped)} verified post payloads.")
     return scraped

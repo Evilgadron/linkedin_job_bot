@@ -1,84 +1,97 @@
-"""Orchestrator: drives the end-to-end LinkedIn outbound pipeline.
-
-Fixes:
-- Consumes typed ScrapedPost dataclass (no more raw dict KeyError risk)
-- Uses recruiter_first_name property from dataclass (safe badge/title stripping)
-- Pre-checks duplicate before expensive LLM calls
-- Structured error handling per pipeline stage
-- Configurable inter-query delay to reduce rate-limiting risk
-"""
+"""Orchestrator: drives the end-to-end LinkedIn outbound pipeline via dashboard bindings."""
 
 from __future__ import annotations
 
 import random
+import re
 import time
 
-from scraper import fetch_recent_posts
-from parser import clean_post_text, extract_emails, analyze_hiring_post
-from email_generator import generate_personalized_email
-from db_manager import init_db, insert_lead, lead_exists
-from resume_generator import build_pdf
-from models import ScrapedPost
+from playwright.sync_api import sync_playwright
 
-# --- Configuration ---
-SEARCH_TARGETS = [
-    "JAVA DEVELOPER C2C",
-    "BUSINESS ANALYST C2C",
-    "PROJECT MANAGER C2C",
-    "DATA ANALYST C2C",
-]
+from database import init_db, insert_lead, lead_exists, log_fetched_job
+from email_generator import generate_personalized_email
+from models import ScrapedPost
+from parser import analyze_hiring_post, clean_post_text, extract_emails
+from resume_generator import build_pdf
+from scraper import fetch_recent_posts
 
 INTER_QUERY_DELAY = (15, 30)  # seconds between search queries to avoid rate-limits
+SESSION_DIR = "./linkedin_session"  # Unified persistent authentication directory
 
 
-def _process_post(post: ScrapedPost) -> list[dict]:
-    """Process a single scraped post through the validation and generation pipeline.
-    Returns a list of lead result dicts (one per extracted email).
-    """
-    results = []
+def _normalize_campaign_role(raw_role: str) -> str:
+    """Convert a search query like 'JAVA DEVELOPER C2C' into a clean role label."""
+    role = (raw_role or "").strip()
+    if not role:
+        return "Unknown Role"
 
+    role = re.sub(
+        r"\b(?:C2C|C-?C|CORP[-\s]?TO[-\s]?CORP|W2/C2C|1099|CONTRACT)\b",
+        "",
+        role,
+        flags=re.IGNORECASE,
+    )
+    role = re.sub(r"\s+", " ", role).strip(" -,_/")
+
+    if not role:
+        return "Unknown Role"
+
+    return role.title()
+
+
+def _process_post(post: ScrapedPost, target_query: str) -> list[dict]:
+    """Process a single scraped post and write detailed outcomes to our funnel logs."""
+    results: list[dict] = []
     cleaned_text = clean_post_text(post.raw_snippet)
+    campaign_role = _normalize_campaign_role(target_query)
 
-    # Step 1: Validate hiring intent and role match
-    is_valid, matched_role = analyze_hiring_post(cleaned_text)
-    if not is_valid or not matched_role:
+    # Step 1: Validate hiring intent and detect the role only for analytics
+    is_valid, detected_role = analyze_hiring_post(cleaned_text)
+    if not is_valid:
+        log_fetched_job(campaign_role, post.recruiter_name, post.post_url, "Dropped: Not Hiring / Invalid Role")
         return results
 
-    # Step 2: Extract email addresses
+    if detected_role and detected_role != campaign_role:
+        print(
+            f"   [ℹ️] Classifier detected '{detected_role}' but campaign role is '{campaign_role}'. "
+            "Using the campaign role for storage, filtering, and resume generation."
+        )
+
+    # Step 2: Extract corporate email targets
     emails = extract_emails(cleaned_text)
     if not emails:
+        log_fetched_job(campaign_role, post.recruiter_name, post.post_url, "Dropped: No Email Found")
         return results
 
-    # Step 3: Pre-filter duplicates before expensive LLM calls
-    fresh_emails = [e for e in emails if not lead_exists(e, matched_role)]
-    if not fresh_emails:
-        return results
+    recruiter_first_name = getattr(post, "recruiter_first_name", None) or post.recruiter_name.split()[0] or "Recruiter"
 
-    # Step 4: Generate personalized email pitch (once per post, not per email)
-    recruiter_first = post.recruiter_first_name
-    try:
-        subject, body = generate_personalized_email(
-            post_text=cleaned_text,
-            target_role=matched_role,
-            recruiter_name=recruiter_first,
-            post_url=post.post_url,
-        )
-    except Exception as e:
-        print(f"   [⚠️] Email generation failed for {recruiter_first}: {e}")
-        return results
+    # Step 3: LLM Generation (Email)
+    subject, body = generate_personalized_email(
+        post_text=cleaned_text,
+        target_role=campaign_role,
+        recipient_name=recruiter_first_name,
+        post_url=post.post_url,
+    )
 
-    # Step 5: Process each email target
-    for email in fresh_emails:
-        # Generate tailored resume
-        resume_path = None
+    for email in emails:
+        # Pre-flight deduplication check
+        if lead_exists(email, campaign_role):
+            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, "Skipped: Duplicate Lead")
+            continue
+
+        # Step 4: LLM Generation (Resume)
         try:
-            resume_path = build_pdf(cleaned_text, matched_role, email)
-        except Exception as e:
-            print(f"   [⚠️] Resume generation failed for {email}: {e}")
+            _resume_path = build_pdf(cleaned_text, campaign_role, email)
+            log_status = "Success: Resume Created"
+        except Exception as e:  # noqa: BLE001
+            print(f"   [⚠️] Failed to generate AI Resume for {email}: {e}")
+            _resume_path = None
+            log_status = "Success: Lead Captured (Resume Failed)"
 
-        # Commit to database
+        # Step 5: Save to Database
         was_inserted = insert_lead(
-            target_role=matched_role,
+            target_role=campaign_role,
+            detected_role=detected_role,
             name=post.recruiter_name,
             email=email,
             subject=subject,
@@ -86,21 +99,16 @@ def _process_post(post: ScrapedPost) -> list[dict]:
             snippet=cleaned_text[:120] + "...",
             post_url=post.post_url,
         )
-
         if was_inserted:
-            results.append({
-                "name": recruiter_first,
-                "role": matched_role,
-                "email": email,
-                "resume": resume_path,
-            })
-            print(f"   [✓] Lead Saved: {recruiter_first} | [{matched_role}] | {email}")
+            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, log_status)
+            print(f"   [✓] Lead Saved: {recruiter_first_name} | [Campaign: {campaign_role}] | {email}")
+            results.append({"email": email, "role": campaign_role, "detected_role": detected_role})
 
     return results
 
 
-def orchestrate_bot() -> None:
-    """Main pipeline orchestrator."""
+def orchestrate_bot(search_targets: list[str], headless: bool = True) -> None:
+    """Programmatic pipeline entrypoint triggered by the Streamlit application platform."""
     print("=" * 60)
     print("🤖 LINKEDIN JOB BOT: MULTI-ROLE & AI RESUME ENGINE ACTIVE 🤖")
     print("=" * 60)
@@ -108,44 +116,62 @@ def orchestrate_bot() -> None:
     init_db()
     total_new_leads = 0
 
-    for idx, target_query in enumerate(SEARCH_TARGETS):
-        print(f"\n🚀 [{idx + 1}/{len(SEARCH_TARGETS)}] Pipeline for: '{target_query}'...")
-
-        # --- Scrape ---
+    print("\n[*] Binding runtime layer to stable persistent context profile...")
+    with sync_playwright() as p:
         try:
-            raw_posts = fetch_recent_posts(target_query)
-        except FileNotFoundError as e:
-            print(f"[❌] Auth error: {e}")
-            return  # Fatal: no point continuing without auth
-        except Exception as e:
-            print(f"[❌] Scraping failed for '{target_query}': {e}")
-            continue
+            context = p.chromium.launch_persistent_context(
+                user_data_dir=SESSION_DIR,
+                headless=headless,
+                viewport={"width": 1440, "height": 900},
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                locale="en-US",
+                timezone_id="America/New_York",
+            )
+            context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
+            page = context.new_page()
+        except Exception as e:  # noqa: BLE001
+            print(f"[❌] Fatal Browser Initialization Fault: {e}")
+            return
 
-        if not raw_posts:
-            print(f"[⚠️] No posts fetched for '{target_query}'. Skipping.")
-            continue
+        for idx, target_query in enumerate(search_targets):
+            target_query = target_query.strip()
+            if not target_query:
+                continue
 
-        print(f"[*] Processing {len(raw_posts)} posts for '{target_query}'...")
-        query_leads = 0
+            print(f"\n🚀 [{idx + 1}/{len(search_targets)}] Target Pipeline for: '{target_query}'...")
 
-        # --- Process each post ---
-        for post in raw_posts:
-            leads = _process_post(post)
-            query_leads += len(leads)
-            total_new_leads += len(leads)
+            try:
+                raw_posts = fetch_recent_posts(page, target_query)
+            except Exception as e:  # noqa: BLE001
+                print(f"[❌] Scraping failed for '{target_query}': {e}")
+                continue
 
-        print(f"🏁 Completed '{target_query}': {query_leads} new leads.")
+            if not raw_posts:
+                print(f"[⚠️] No posts fetched for '{target_query}'. Skipping pipeline execution.")
+                continue
 
-        # Inter-query delay (skip after last query)
-        if idx < len(SEARCH_TARGETS) - 1:
-            delay = random.uniform(*INTER_QUERY_DELAY)
-            print(f"[*] Cooling down {delay:.0f}s before next query...")
-            time.sleep(delay)
+            print(f"[*] Processing {len(raw_posts)} posts for '{target_query}'...")
+            query_leads = 0
+
+            for post in raw_posts:
+                leads = _process_post(post, target_query)
+                query_leads += len(leads)
+                total_new_leads += len(leads)
+
+            print(f"🏁 Completed '{target_query}': {query_leads} new leads added.")
+
+            if idx < len(search_targets) - 1:
+                delay = random.uniform(*INTER_QUERY_DELAY)
+                print(f"[*] Cooling down context browser for {delay:.0f}s before search dispatch...")
+                time.sleep(delay)
+
+        context.close()
 
     print("\n" + "=" * 60)
-    print(f"🎉 ENGINE COMPLETE: {total_new_leads} TOTAL NEW LEADS ADDED!")
+    print(f"🎉 ENGINE RUN COMPLETE: {total_new_leads} TOTAL NEW LEADS SAVED!")
     print("=" * 60)
 
 
 if __name__ == "__main__":
-    orchestrate_bot()
+    TEST_ROLES = ["JAVA DEVELOPER C2C", "DATA ANALYST C2C"]
+    orchestrate_bot(TEST_ROLES, headless=False)
