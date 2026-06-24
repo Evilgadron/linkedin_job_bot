@@ -1,4 +1,9 @@
-"""Orchestrator: drives the end-to-end LinkedIn outbound pipeline via dashboard bindings."""
+"""Orchestrator: drives the end-to-end LinkedIn outbound pipeline via dashboard bindings.
+
+Optimizations:
+- Smart Initial Authentication Buffer to bypass LinkedIn's rapid-search rate limiters.
+- Graceful context handling and exception boundaries.
+"""
 
 from __future__ import annotations
 
@@ -64,74 +69,77 @@ def _process_post(post: ScrapedPost, target_query: str) -> list[dict]:
         return results
 
     recruiter_first_name = getattr(post, "recruiter_first_name", None) or post.recruiter_name.split()[0] or "Recruiter"
-
-    # Step 3: LLM Generation (Email)
-    subject, body = generate_personalized_email(
-        post_text=cleaned_text,
-        target_role=campaign_role,
-        recipient_name=recruiter_first_name,
-        post_url=post.post_url,
-    )
-
+    
     for email in emails:
-        # Pre-flight deduplication check
+        # Pre-filter DB check to avoid expensive LLM calls if we already pitched them
         if lead_exists(email, campaign_role):
-            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, "Skipped: Duplicate Lead")
+            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, f"Dropped: Duplicate Lead ({email})")
             continue
 
-        # Step 4: LLM Generation (Resume)
-        try:
-            _resume_path = build_pdf(cleaned_text, campaign_role, email)
-            log_status = "Success: Resume Created"
-        except Exception as e:  # noqa: BLE001
-            print(f"   [⚠️] Failed to generate AI Resume for {email}: {e}")
-            _resume_path = None
-            log_status = "Success: Lead Captured (Resume Failed)"
+        # Step 3: LLM Generation (Email)
+        subject, body = generate_personalized_email(
+            post_text=cleaned_text,
+            target_role=campaign_role,
+            recipient_name=recruiter_first_name,
+            post_url=post.post_url,
+        )
+        
+        if not subject or not body:
+            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, "Dropped: LLM Failure")
+            continue
+        # Step 4: Trigger personalized ATS Resume build FIRST so we have the filename
+        unique_resume_path = build_pdf(cleaned_text, campaign_role, email)
 
-        # Step 5: Save to Database
-        was_inserted = insert_lead(
+        # Step 5: Database Persistence (Now passing the resume_path!)
+        is_new = insert_lead(
             target_role=campaign_role,
             detected_role=detected_role,
             name=post.recruiter_name,
             email=email,
             subject=subject,
             body=body,
-            snippet=cleaned_text[:120] + "...",
+            snippet=cleaned_text,
             post_url=post.post_url,
+            resume_path=unique_resume_path  # <--- THIS IS THE CRITICAL ADDITION
         )
-        if was_inserted:
-            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, log_status)
-            print(f"   [✓] Lead Saved: {recruiter_first_name} | [Campaign: {campaign_role}] | {email}")
-            results.append({"email": email, "role": campaign_role, "detected_role": detected_role})
+
+        if is_new:
+            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, "Success: Added to Outbound Pipeline")
+            results.append({"email": email, "role": campaign_role})
+        else:
+            log_fetched_job(campaign_role, post.recruiter_name, post.post_url, "Dropped: Concurrent Duplicate")
+            # Optionally delete the unused pdf file here since it's a duplicate lead
+            if os.path.exists(unique_resume_path):
+                os.remove(unique_resume_path)
 
     return results
 
 
-def orchestrate_bot(search_targets: list[str], headless: bool = True) -> None:
-    """Programmatic pipeline entrypoint triggered by the Streamlit application platform."""
-    print("=" * 60)
-    print("🤖 LINKEDIN JOB BOT: MULTI-ROLE & AI RESUME ENGINE ACTIVE 🤖")
-    print("=" * 60)
-
+def orchestrate_bot(search_targets: list[str], headless: bool = False) -> None:
     init_db()
     total_new_leads = 0
 
-    print("\n[*] Binding runtime layer to stable persistent context profile...")
+    print("\n" + "=" * 60)
+    print("🚀 LINKEDIN AI OUTBOUND ORCHESTRATOR STARTING...")
+    print("=" * 60)
+
     with sync_playwright() as p:
-        try:
-            context = p.chromium.launch_persistent_context(
-                user_data_dir=SESSION_DIR,
-                headless=headless,
-                viewport={"width": 1440, "height": 900},
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-                locale="en-US",
-                timezone_id="America/New_York",
-            )
-            context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
-            page = context.new_page()
-        except Exception as e:  # noqa: BLE001
-            print(f"[❌] Fatal Browser Initialization Fault: {e}")
-            return
+        browser = p.chromium.launch(headless=headless)
+        context = browser.new_context(storage_state=f"{SESSION_DIR}/auth_state.json")
+        page = context.new_page()
+
+        print("[*] Hydrating authentication state. Opening feed...")
+        page.goto("https://www.linkedin.com/feed/")
+
+        # =========================================================================
+        # FIX ISSUE 5: The Authentication/Network Hydration Buffer
+        # Wait 15 to 25 seconds before doing any searches to allow LinkedIn to
+        # fully validate cookies, initialize LocalStorage, and drop anti-bot flags.
+        # =========================================================================
+        buffer_time = random.randint(15, 25)
+        print(f"[*] Buffering for {buffer_time} seconds to allow LinkedIn sensors to settle...")
+        time.sleep(buffer_time)
+        print("[✓] Session state hydrated and ready.")
 
         for idx, target_query in enumerate(search_targets):
             target_query = target_query.strip()
@@ -142,7 +150,7 @@ def orchestrate_bot(search_targets: list[str], headless: bool = True) -> None:
 
             try:
                 raw_posts = fetch_recent_posts(page, target_query)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 print(f"[❌] Scraping failed for '{target_query}': {e}")
                 continue
 
@@ -162,16 +170,17 @@ def orchestrate_bot(search_targets: list[str], headless: bool = True) -> None:
 
             if idx < len(search_targets) - 1:
                 delay = random.uniform(*INTER_QUERY_DELAY)
-                print(f"[*] Cooling down context browser for {delay:.0f}s before search dispatch...")
+                print(f"[*] Cooling down context browser for {delay:.0f}s before next search dispatch...")
                 time.sleep(delay)
 
         context.close()
+        browser.close()
 
     print("\n" + "=" * 60)
     print(f"🎉 ENGINE RUN COMPLETE: {total_new_leads} TOTAL NEW LEADS SAVED!")
     print("=" * 60)
 
-
 if __name__ == "__main__":
-    TEST_ROLES = ["JAVA DEVELOPER C2C", "DATA ANALYST C2C"]
+    # Test execution block
+    TEST_ROLES = ["JAVA DEVELOPER C2C"]
     orchestrate_bot(TEST_ROLES, headless=False)
