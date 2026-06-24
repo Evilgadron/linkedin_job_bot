@@ -1,10 +1,8 @@
 """LLM-powered email pitch generator using a hybrid template approach.
 
-This version keeps recruiter-facing fields and candidate-facing fields fully separated so that:
-- greeting text can mention the recipient/recruiter,
-- contact details always come from the candidate profile,
-- the sign-off always uses the candidate name,
-- downstream mailers can safely reuse the generated body without swapping identities.
+Optimizations:
+- Multi-Model AI Router: Automatically fails over to backup models if the primary LLM crashes.
+- Bulletproof Signature Generation: Bypasses regex entirely by hardcoding the sign-off outside LLM influence.
 """
 
 from __future__ import annotations
@@ -19,6 +17,8 @@ import requests
 from master_profile import CANDIDATE_INFO
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
+# Multi-Model Fallback Queue - Order of priority
+AI_MODELS = ["llama3.2:latest", "mistral:latest", "gemma:latest"] 
 MAX_RETRIES = 2
 BASE_TIMEOUT = 30  # seconds
 
@@ -49,7 +49,7 @@ Context:
 
 Task: Output a JSON object with EXACTLY these three keys:
 1. "subject": A professional email subject line (max 80 chars, mention "{target_role}" and "C2C").
-2. "opening_hook": 1-2 sentences explaining why the candidate's technical background is a strong match for the specific requirements mentioned in the post excerpt.
+2. "opening_hook": 1-2 sentences explaining why the candidate's technical background is a strong match for the specific requirements mentioned in the post excerpt. Do NOT write greetings or sign-offs.
 3. "experience_bullets": An array containing exactly 2 strings. Each string should be a bullet point highlighting a relevant technical skill or achievement tailored to the post's needs.
 
 Respond ONLY with valid JSON. Do not include markdown formatting outside the JSON brackets.
@@ -66,7 +66,6 @@ Example format:
 
 
 def _safe_text(value: Any, fallback: str) -> str:
-    """Return a clean non-empty string, otherwise a fallback."""
     if value is None:
         return fallback
     text = str(value).strip()
@@ -74,121 +73,84 @@ def _safe_text(value: Any, fallback: str) -> str:
 
 
 def _normalize_candidate_profile(profile: Mapping[str, Any]) -> dict[str, str]:
-    """Normalize candidate contact data and guard against placeholder values."""
     normalized = {
         "name": _safe_text(profile.get("name"), "Anand Kumar"),
         "email": _safe_text(profile.get("email"), "[Email Not Set]"),
         "phone": _safe_text(profile.get("phone"), "[Phone Not Set]"),
         "linkedin": _safe_text(profile.get("linkedin"), "[LinkedIn Not Set]"),
     }
-
-    # Treat obvious placeholder values as unset so they do not leak into the email.
-    placeholder_checks = {
-        "email": ("your_email@", "[Email Not Set]"),
-        "phone": ("x", "[Phone Not Set]"),
-        "linkedin": ("linkedin.com/in/anandkumar", "[LinkedIn Not Set]"),
-    }
-
-    email_lower = normalized["email"].lower()
-    phone_lower = normalized["phone"].lower()
-    linkedin_lower = normalized["linkedin"].lower()
-
-    if any(token in email_lower for token, _ in [placeholder_checks["email"]]):
+    
+    # Filter out empty placeholder data
+    if "your_email" in normalized["email"].lower():
         normalized["email"] = "[Email Not Set]"
-    if any(token in phone_lower for token, _ in [placeholder_checks["phone"]]):
+    if "x" in normalized["phone"].lower() and len(normalized["phone"]) < 15:
         normalized["phone"] = "[Phone Not Set]"
-    if any(token in linkedin_lower for token, _ in [placeholder_checks["linkedin"]]):
-        normalized["linkedin"] = "[LinkedIn Not Set]"
 
     return normalized
 
 
 def _format_experience_bullets(bullets: Any) -> str:
-    """Format bullet content into plain-text email-friendly lines."""
     if isinstance(bullets, list) and bullets:
         return "\n".join(f"- {str(bullet).strip()}" for bullet in bullets if str(bullet).strip())
-
     return (
         "- Extensive background leading multi-tier system transformations using modern frameworks.\n"
         "- Proven experience streamlining CI/CD pipelines and driving technical infrastructure upgrades."
     )
 
 
-def _ensure_candidate_signature(body: str, candidate_name: str) -> str:
-    """Make sure the final sign-off belongs to the candidate, not the recipient."""
-    text = (body or "").strip()
-    candidate_name = candidate_name.strip() or "Anand Kumar"
+def _call_llm_with_fallback(prompt: str) -> dict[str, Any]:
+    """
+    Iterates through the AI_MODELS list. If one fails or times out, it instantly tries the next.
+    """
+    for model_name in AI_MODELS:
+        print(f"    [*] Attempting generation with AI Model: {model_name}...")
+        payload = {
+            "model": model_name,
+            "prompt": prompt,
+            "stream": False,
+            "format": "json" # Enforce strict JSON mode in Ollama
+        }
+        
+        for attempt in range(MAX_RETRIES):
+            try:
+                response = requests.post(OLLAMA_URL, json=payload, timeout=BASE_TIMEOUT)
+                response.raise_for_status()
+                result_json = response.json()
+                
+                parsed_data = _sanitize_llm_json(result_json.get("response", ""))
+                if parsed_data and "subject" in parsed_data:
+                    print(f"    [✓] Success using {model_name}")
+                    return parsed_data
+                    
+            except requests.exceptions.RequestException as e:
+                print(f"    [⚠️] {model_name} attempt {attempt + 1} failed: {e}")
+                time.sleep(2)
+                
+        print(f"    [❌] Model {model_name} exhausted. Falling back to next model...")
 
-    # If the body already contains a Best regards block, replace the trailing name.
-    pattern = re.compile(r"(?ims)^(best regards,?\s*\n)([^\n]+)\s*$")
-    match = pattern.search(text)
-    if match:
-        text = pattern.sub(rf"\1{candidate_name}", text, count=1)
-        return text
-
-    # If no sign-off exists, append one.
-    return f"{text}\n\nBest regards,\n{candidate_name}"
+    print("    [❌] ALL AI MODELS FAILED. Returning empty payload.")
+    return {}
 
 
 def generate_personalized_email(
-    post_text: str,
-    target_role: str,
-    recipient_name: str = "Recruiter",
-    post_url: str = "",
-    candidate_info: Mapping[str, Any] = CANDIDATE_INFO,
+    post_text: str, target_role: str, recipient_name: str, post_url: str = ""
 ) -> Tuple[str, str]:
-    """
-    Generate a conversion-optimized email pitch.
-
-    The LLM is only used for the dynamic hook and bullets.
-    Python owns identity-sensitive content such as contact details and sign-off.
-    """
-    print("   [🤖] Extracting custom job hooks via Llama 3.2...")
-
+    
+    candidate = _normalize_candidate_profile(CANDIDATE_INFO)
+    recipient = recipient_name.strip() or "Hiring Team"
+    
     prompt = _build_prompt(post_text, target_role)
-    payload = {
-        "model": "llama3.2:latest",
-        "prompt": prompt,
-        "format": "json",
-        "stream": False,
-    }
+    parsed = _call_llm_with_fallback(prompt)
 
-    parsed: dict[str, Any] = {}
-    last_error: Exception | None = None
-
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            timeout = BASE_TIMEOUT * attempt
-            response = requests.post(OLLAMA_URL, json=payload, timeout=timeout)
-            response.raise_for_status()
-
-            raw_response = response.json().get("response", "{}")
-            parsed = _sanitize_llm_json(raw_response)
-
-            if parsed.get("subject") and parsed.get("opening_hook"):
-                break
-        except Exception as e:  # noqa: BLE001
-            last_error = e
-            if attempt < MAX_RETRIES:
-                wait = 2 ** attempt
-                print(f"   [⚠️] Ollama attempt {attempt} failed. Retrying in {wait}s...")
-                time.sleep(wait)
-
-    if last_error and not parsed:
-        print(f"   [⚠️] Falling back to template because LLM generation failed: {last_error}")
-
-    candidate = _normalize_candidate_profile(candidate_info)
-    recipient = _safe_text(recipient_name, "Recruiter")
-
-    subject = parsed.get("subject") or f"Application: {target_role} (C2C) - Available Immediately"
+    # Fallbacks if LLM completely fails
+    subject = parsed.get("subject", f"Application: {target_role} (C2C) - {candidate['name']}")
     opening_hook = parsed.get(
-        "opening_hook",
-        "My professional background aligns closely with the technical scope outlined in your post. "
-        "I bring deep expertise across enterprise architectures, scalable system design, and cross-functional delivery.",
+        "opening_hook", 
+        "My technical background aligns perfectly with the requirements outlined in your job post, particularly in designing scalable applications and driving cross-functional delivery."
     )
-
     bullets = _format_experience_bullets(parsed.get("experience_bullets", []))
 
+    # The hardcoded signature block guarantees the LLM cannot hallucinate the name
     body = (
         f"Hi {recipient},\n\n"
         f"I came across your recent LinkedIn post regarding the {target_role} opening "
@@ -196,7 +158,7 @@ def generate_personalized_email(
         f"{opening_hook}\n\n"
         f"Here is a snapshot of my qualifications for your review:\n\n"
         f"Professional Summary:\n"
-        f"Highly accomplished Senior IT Consultant specializing in architecting scalable enterprise solutions, "
+        f"Highly accomplished IT Consultant specializing in architecting scalable enterprise solutions, "
         f"optimizing cloud-native frameworks, and executing end-to-end software delivery pipelines.\n\n"
         f"Experience Highlights:\n"
         f"{bullets}\n\n"
@@ -209,8 +171,9 @@ def generate_personalized_email(
         f"- LinkedIn: {candidate['linkedin']}\n\n"
         f"I operate exclusively on a Corp-to-Corp (C2C) model, possess clear communication skills, "
         f"and am available to transition immediately (0-7 days notice). I have attached my custom "
-        f"tailored resume for your consideration. Let me know if you have an open slot in your schedule to sync up.\n"
+        f"tailored resume for your consideration. Let me know if you have an open slot in your schedule to sync up.\n\n"
+        f"Best regards,\n"
+        f"{candidate['name']}" 
     )
 
-    body = _ensure_candidate_signature(body, candidate["name"])
     return subject, body

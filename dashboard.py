@@ -92,21 +92,29 @@ def load_data() -> pd.DataFrame:
         st.error(f"Could not load database. Make sure 'leads_database.db' exists. Error: {e}")
         return pd.DataFrame()
 
-
 def load_funnel_data() -> pd.DataFrame:
-    """Fetch diagnostic logging data for all scraped jobs to track pipeline efficiency."""
     try:
         with get_connection() as conn:
-            return pd.read_sql_query("SELECT * FROM job_logs ORDER BY id DESC", conn)
-    except Exception:
+            query = """
+                SELECT
+                    date_fetched,
+                    target_category,
+                    recruiter_name,
+                    status
+                FROM job_logs
+                ORDER BY id DESC
+            """
+            return pd.read_sql_query(query, conn)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Could not load funnel analytics. Error: {e}")
         return pd.DataFrame()
 
 
-def get_resume_status(email: str):
-    """Check the local directory to verify whether a tailored resume exists."""
-    safe_email = email.replace("@", "_at_").replace(".", "_")
-    custom_resume_path = f"custom_resumes/resume_{safe_email}.pdf"
-    return os.path.exists(custom_resume_path), custom_resume_path
+def get_resume_status(resume_path: str):
+    """Check if the stored resume path exists."""
+    if not resume_path or not isinstance(resume_path, str):
+        return False, ""
+    return os.path.exists(resume_path), resume_path
 
 
 class StreamlitCapture(StringIO):
@@ -262,18 +270,24 @@ with tab1:
                             f"📨 *Deploying pitch {idx}/{total_targets} to {recipient_name} ({recipient_email})...*"
                         )
 
-                        has_custom_resume, custom_resume_path = get_resume_status(str(recipient_email))
+                        # ==========================================
+                        # 🌟 MODIFIED SECTION: DYNAMIC RESUME PATHING
+                        # ==========================================
+                        custom_resume_path = row.get("resume_path")
                         resume_bytes = None
                         resume_name = ""
 
-                        if has_custom_resume:
+                        if isinstance(custom_resume_path, str) and custom_resume_path and os.path.exists(custom_resume_path):
                             with open(custom_resume_path, "rb") as f:
                                 resume_bytes = f.read()
                             resume_name = f"{user_name.replace(' ', '_')}_{str(role_name).replace(' ', '_')}_Resume.pdf"
-                        elif uploaded_resume:
+                        elif uploaded_resume is not None:
                             resume_bytes = uploaded_resume.read()
                             resume_name = uploaded_resume.name
                             uploaded_resume.seek(0)
+                        # ==========================================
+                        # 🌟 END MODIFIED SECTION
+                        # ==========================================
 
                         send_outbound_email(
                             smtp_server=smtp_server,
@@ -294,6 +308,7 @@ with tab1:
                     except Exception as send_err:  # noqa: BLE001
                         st.error(f"❌ Delivery Failure to {row.get(email_col, 'unknown') if email_col else 'unknown'}: {send_err}")
 
+                    # Update progress bar once per loop iteration
                     progress_bar.progress(int((idx / total_targets) * 100))
 
                 status_text.empty()
@@ -303,8 +318,8 @@ with tab1:
 
         st.subheader("🗂️ Live Lead Pipeline Records")
         ui_df = display_df.copy()
-        if email_col:
-            ui_df["AI Resume File"] = ui_df[email_col].apply(lambda e: "✅ Generated" if get_resume_status(str(e))[0] else "❌ Missing")
+        if "resume_path" in ui_df.columns:
+            ui_df["AI Resume File"] = ui_df["resume_path"].apply(lambda p: "✅ Generated" if get_resume_status(str(p))[0] else "❌ Missing")
         else:
             ui_df["AI Resume File"] = "❌ Missing"
 
@@ -424,7 +439,7 @@ with tab2:
             try:
                 orchestrate_bot(targets, headless=headless_mode)
             except Exception as e:  # noqa: BLE001
-                print(f"\n[❌] Critical Pipeline Error: {e}")
+                print(f"\n[ERROR] Critical Pipeline Error: {e}")
             finally:
                 sys.stdout = original_stdout
 
