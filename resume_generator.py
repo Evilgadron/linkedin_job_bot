@@ -169,11 +169,14 @@ def _resolve_role_key(target_role: str) -> str:
 # CHANGE 1: Set the output directory to the root folder '.' so paths resolve perfectly
 OUTPUT_DIR = "." 
 
-def generate_unique_filename(recruiter_email: str) -> str:
-    """Generate a consistent, email-based filename for resume lookup."""
-    # Create a deterministic filename based on email for consistent retrieval
-    safe_email = recruiter_email.replace("@", "_at_").replace(".", "_")
-    filename = f"resume_{safe_email}.pdf"
+def generate_resume_filename(target_role: str | None = None) -> str:
+    """Generate a neutral resume filename without recruiter-specific data."""
+    safe_role = "Resume"
+    if target_role:
+        safe_role = re.sub(r"[^A-Za-z0-9_]+", "_", target_role.strip())
+        safe_role = safe_role.strip("_") or "Resume"
+
+    filename = f"{CANDIDATE_INFO['name']}_{safe_role}_{int(time.time())}.pdf"
     return filename
 
 
@@ -218,8 +221,8 @@ def build_pdf(job_description: str, target_role: str, recruiter_email: str) -> s
             pdf.multi_cell(0, 5, f"- {_safe_latin1(bullet)}", new_x="LEFT", new_y="NEXT")
         pdf.ln(2)
 
-    # Generate consistent email-based filename for reliable lookup
-    filename = generate_unique_filename(recruiter_email)
+    # Generate a neutral resume filename without exposing recruiter details
+    filename = generate_resume_filename(target_role)
     
     # Save to the custom_resumes directory
     output_path = os.path.join(OUTPUT_DIR, filename)

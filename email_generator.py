@@ -98,6 +98,13 @@ def _format_experience_bullets(bullets: Any) -> str:
     )
 
 
+def _build_job_description_section(post_text: str) -> str:
+    text = post_text.strip()
+    if not text:
+        return ""
+    return f"Job Description:\n{text}\n\n"
+
+
 def _call_llm_with_fallback(prompt: str) -> dict[str, Any]:
     """
     Iterates through the AI_MODELS list. If one fails or times out, it instantly tries the next.
@@ -149,6 +156,7 @@ def generate_personalized_email(
         "My technical background aligns perfectly with the requirements outlined in your job post, particularly in designing scalable applications and driving cross-functional delivery."
     )
     bullets = _format_experience_bullets(parsed.get("experience_bullets", []))
+    job_description_section = _build_job_description_section(post_text)
 
     # The hardcoded signature block guarantees the LLM cannot hallucinate the name
     body = (
@@ -169,6 +177,7 @@ def generate_personalized_email(
         f"- Phone: {candidate['phone']}\n"
         f"- Email: {candidate['email']}\n"
         f"- LinkedIn: {candidate['linkedin']}\n\n"
+        f"{job_description_section}"
         f"I operate exclusively on a Corp-to-Corp (C2C) model, possess clear communication skills, "
         f"and am available to transition immediately (0-7 days notice). I have attached my custom "
         f"tailored resume for your consideration. Let me know if you have an open slot in your schedule to sync up.\n\n"

@@ -280,7 +280,7 @@ with tab1:
                         if isinstance(custom_resume_path, str) and custom_resume_path and os.path.exists(custom_resume_path):
                             with open(custom_resume_path, "rb") as f:
                                 resume_bytes = f.read()
-                            resume_name = f"{user_name.replace(' ', '_')}_{str(role_name).replace(' ', '_')}_Resume.pdf"
+                            resume_name = f"Resume_{str(role_name).replace(' ', '_')}.pdf"
                         elif uploaded_resume is not None:
                             resume_bytes = uploaded_resume.read()
                             resume_name = uploaded_resume.name
