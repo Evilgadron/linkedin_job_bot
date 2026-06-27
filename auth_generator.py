@@ -1,10 +1,16 @@
-from playwright.sync_api import sync_playwright
+import os
 import time
+from playwright.sync_api import sync_playwright
+
+SESSION_DIR = "./linkedin_session"
 
 def generate_auth():
     print("="*50)
     print("🔐 LINKEDIN AUTHENTICATION STATE GENERATOR 🔐")
     print("="*50)
+    
+    # 🌟 FIX: Ensure the session directory actually exists before saving
+    os.makedirs(SESSION_DIR, exist_ok=True)
     
     with sync_playwright() as p:
         # Launch a normal visible browser
@@ -27,9 +33,12 @@ def generate_auth():
         print("\n[*] Saving your authenticated session footprint...")
         time.sleep(2)
         
-        # Save everything (Cookies, Local Storage, Session State)
-        context.storage_state(path="auth_state.json")
-        print("[✓] SUCCESS: Authentication saved to 'auth_state.json'")
+        # 🌟 FIX: Save everything to the exact path main.py is looking for
+        auth_path = os.path.join(SESSION_DIR, "auth_state.json")
+        context.storage_state(path=auth_path)
+        
+        print(f"[✓] SUCCESS: Authentication perfectly saved to '{auth_path}'")
+        print("[*] You may now close this terminal and run your Dashboard!")
         
         browser.close()
 
