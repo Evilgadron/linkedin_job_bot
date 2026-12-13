@@ -77,11 +77,14 @@ class LLMResumePayload:
     """Validated output from the LLM resume optimizer."""
     custom_summary: str
     top_skills: str
+    matched_keywords: str = ""
 
     def __post_init__(self):
         # Strip markdown fencing the LLM may wrap around JSON
         for char in ('```json', '```', '**'):
             self.custom_summary = self.custom_summary.replace(char, '')
             self.top_skills = self.top_skills.replace(char, '')
+            self.matched_keywords = self.matched_keywords.replace(char, '')
         self.custom_summary = self.custom_summary.strip()
         self.top_skills = self.top_skills.strip()
+        self.matched_keywords = self.matched_keywords.strip()

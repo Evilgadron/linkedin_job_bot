@@ -40,30 +40,39 @@ _USER_AGENTS = [
 
 # --- Multi-tier CSS selector chains (degrade gracefully) ---
 _CARD_SELECTORS = [
+    # Broad modern/legacy fallbacks (ordered by specificity)
+    "div.occludable-update",                      # common modern post wrapper
+    "article[data-urn]",                          # article nodes with URNs
+    "div[role='article'][data-urn]",
     "div[componentkey*='FeedType_FLAGSHIP_SEARCH'][role='listitem']",
     "div[componentkey*='FeedType_FLAGSHIP_SEARCH']",
     ".update-components-actor__container",       # Legacy fallback
     "div.feed-shared-update-v2",                 # Legacy fallback
-    "div[data-urn]",                             # Legacy fallback
+    "div[data-urn]",                             # Generic fallback
     "li.search-content__result",                 # Legacy fallback
-    "article",                                   # Legacy fallback
+    "article",                                   # Generic fallback
 ]
 
 _NAME_SELECTORS = [
+    # Prefer explicit actor name nodes used in LinkedIn feed results
+    "span.feed-shared-actor__name",
+    ".feed-shared-actor__title span[aria-hidden='true']",
+    ".update-components-actor__title span[aria-hidden='true']",
     "[aria-label*='1st']",
     "[aria-label*='2nd']",
     "[aria-label*='3rd']",
-    ".update-components-actor__title span[aria-hidden='true']",
-    ".feed-shared-actor__title span[aria-hidden='true']",
     ".feed-shared-actor__name",
 ]
 
 _BODY_SELECTORS = [
+    # Multiple ways LinkedIn renders the post text
+    "div.feed-shared-update-v2__content p",       # paragraphs inside modern content
     "p[componentkey^='feed-commentary']",
     "[componentkey*='feed-commentary']",
     ".update-components-text",
     ".feed-shared-update-v2__description",
     ".search-content-outcome__description",
+    "div.commentary__text",                       # additional fallback
 ]
 
 

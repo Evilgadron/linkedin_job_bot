@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import smtplib
 import sys
+from datetime import datetime
 from io import StringIO
 from email import encoders
 from email.mime.base import MIMEBase
@@ -21,11 +22,16 @@ import pandas as pd
 import streamlit as st
 from playwright.sync_api import sync_playwright
 
-from database import get_connection
+# --- UPDATED IMPORTS FOR CRM ---
+from config import get_chrome_browser_context
+from database import get_connection, init_db, get_leads_for_followup
 from main import orchestrate_bot
+from imap_scanner import scan_inbox_for_replies
+from mailer import dispatch_followups
 
 st.set_page_config(page_title="LinkedIn Job Bot | Command Center", page_icon="🤖", layout="wide")
 
+init_db()
 
 def _role_column(df: pd.DataFrame) -> str:
     """Return the role column used for campaign filtering."""
@@ -44,7 +50,10 @@ def update_lead_status(lead_id: int, new_status: str) -> None:
     try:
         with get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("UPDATE leads SET status = ? WHERE id = ?", (new_status, lead_id))
+            cursor.execute(
+                "UPDATE leads SET status = ?, last_contact_date = ? WHERE id = ?",
+                (new_status, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), lead_id),
+            )
     except Exception as e:  # noqa: BLE001
         st.error(f"Database update failed: {e}")
 
@@ -60,12 +69,22 @@ def send_outbound_email(
     body,
     resume_bytes,
     resume_filename,
+    cc_emails="",  
 ):
-    """Securely dispatch outbound email campaigns with attachments via TLS encryption."""
+    """Securely dispatch outbound email campaigns with attachments and dynamic CCs."""
     msg = MIMEMultipart()
     msg["From"] = f"{sender_name} <{sender_email}>"
     msg["To"] = recipient_email
     msg["Subject"] = subject
+    
+    # Establish base routing list
+    all_recipients = [recipient_email]
+
+    # Process multiple CCs safely
+    if cc_emails:
+        msg["Cc"] = cc_emails
+        cc_list = [cc.strip() for cc in cc_emails.split(",") if cc.strip()]
+        all_recipients.extend(cc_list)
 
     final_body = body.replace("[Your Name]", sender_name)
     msg.attach(MIMEText(final_body, "plain"))
@@ -80,8 +99,8 @@ def send_outbound_email(
     with smtplib.SMTP(smtp_server, smtp_port) as server:
         server.starttls()
         server.login(sender_email, sender_password)
-        server.send_message(msg)
-
+        # Transmit payload to primary recipient AND all CCs
+        server.send_message(msg, to_addrs=all_recipients)
 
 def load_data() -> pd.DataFrame:
     """Fetch real-time structured data directly from the local SQLite database."""
@@ -136,7 +155,7 @@ st.sidebar.markdown("Configure your execution parameters and email provider node
 
 user_name = st.sidebar.text_input(
     "Your Name",
-    value="Anand Kumar",
+    value="Bijili Sameeth",
     help="Replaces [Your Name] in generated AI pitches.",
 )
 user_email = st.sidebar.text_input("Your Email (SMTP Username)", placeholder="yourname@gmail.com")
@@ -145,6 +164,34 @@ email_password = st.sidebar.text_input(
     type="password",
     help="For Gmail, input your generated 16-digit Google App Password.",
 )
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("✉️ Additional Routing (CC)")
+
+# 1. Initialize the memory state for the number of CC boxes (default is 1)
+if "cc_count" not in st.session_state:
+    st.session_state.cc_count = 1
+
+# List to temporarily hold whatever the user types into the boxes
+raw_cc_inputs = []
+
+# 2. Draw the text boxes dynamically based on session_state
+for i in range(st.session_state.cc_count):
+    cc_val = st.sidebar.text_input(
+        f"CC Email {i + 1}", 
+        key=f"cc_input_{i}", 
+        placeholder="manager@agency.com"
+    )
+    raw_cc_inputs.append(cc_val)
+
+# 3. The "Add CC" Button
+if st.sidebar.button("➕ Add Another CC"):
+    st.session_state.cc_count += 1
+    st.rerun()  # Instantly refreshes the dashboard to show the new box
+
+# 4. Clean up the list (remove blank boxes) and join them into a single string
+valid_ccs = [cc.strip() for cc in raw_cc_inputs if cc.strip()]
+final_cc_string = ",".join(valid_ccs)
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("⚙️ Server Routing")
@@ -169,7 +216,9 @@ uploaded_resume = st.sidebar.file_uploader(
 )
 
 st.title("🤖 LinkedIn Job Bot | Operations Center")
-tab1, tab2, tab3 = st.tabs(["✉️ Outbound Campaigns", "🕷️ Scraper Engine", "📈 Funnel Analytics"])
+
+# --- NEW TAB ADDED HERE ---
+tab1, tab_crm, tab2, tab3 = st.tabs(["✉️ Outbound Campaigns", "🔄 CRM & Follow-Ups", "🕷️ Scraper Engine", "📈 Funnel Analytics"])
 
 
 with tab1:
@@ -224,7 +273,7 @@ with tab1:
                 ["Bulk Campaign (Send to ALL matching recruiters below)", "Selective Campaign (Cherry-pick targets manually)"],
             )
 
-        uncontacted_display_df = display_df[display_df["status"] != "Emailed"].copy()
+        uncontacted_display_df = display_df[~display_df["status"].isin(["Emailed", "Followed Up 1", "Followed Up 2", "Replied"])].copy()
         target_leads_df = pd.DataFrame()
 
         if target_mode == "Bulk Campaign (Send to ALL matching recruiters below)":
@@ -270,9 +319,6 @@ with tab1:
                             f"📨 *Deploying pitch {idx}/{total_targets} to {recipient_name} ({recipient_email})...*"
                         )
 
-                        # ==========================================
-                        # 🌟 MODIFIED SECTION: DYNAMIC RESUME PATHING
-                        # ==========================================
                         custom_resume_path = row.get("resume_path")
                         resume_bytes = None
                         resume_name = ""
@@ -285,22 +331,25 @@ with tab1:
                             resume_bytes = uploaded_resume.read()
                             resume_name = uploaded_resume.name
                             uploaded_resume.seek(0)
-                        # ==========================================
-                        # 🌟 END MODIFIED SECTION
-                        # ==========================================
-
-                        send_outbound_email(
-                            smtp_server=smtp_server,
-                            smtp_port=smtp_port,
-                            sender_email=user_email,
-                            sender_password=email_password,
-                            sender_name=user_name,
-                            recipient_email=str(recipient_email),
-                            subject=row["generated_subject"],
-                            body=row["generated_body"],
-                            resume_bytes=resume_bytes,
-                            resume_filename=resume_name,
-                        )
+                        
+                        try:
+                            # --- FIXED VARIABLE NAMES HERE ---
+                            send_outbound_email(
+                                smtp_server=smtp_server,
+                                smtp_port=smtp_port,
+                                sender_email=user_email,
+                                sender_password=email_password,
+                                sender_name=user_name,
+                                recipient_email=recipient_email,
+                                subject=row.get("generated_subject", "Application for Contract Role"),
+                                body=row.get("generated_body", ""),
+                                resume_bytes=resume_bytes,
+                                resume_filename=resume_name,
+                                cc_emails=final_cc_string  
+                            )
+                        except Exception as e:
+                            st.error(f"Failed to send: {e}")
+                            raise e
 
                         update_lead_status(int(row["id"]), "Emailed")
                         success_count += 1
@@ -308,11 +357,14 @@ with tab1:
                     except Exception as send_err:  # noqa: BLE001
                         st.error(f"❌ Delivery Failure to {row.get(email_col, 'unknown') if email_col else 'unknown'}: {send_err}")
 
-                    # Update progress bar once per loop iteration
                     progress_bar.progress(int((idx / total_targets) * 100))
 
                 status_text.empty()
                 st.success(f"🎉 Sequence Completed! Successfully dispatched {success_count} personalized C2C pitches.")
+                
+                # Give a quick refresh button to reload the DB status
+                if st.button("Refresh Pipeline"):
+                    st.rerun()
 
         st.divider()
 
@@ -378,6 +430,68 @@ with tab1:
                     st.caption(lead_details.get("raw_snippet", ""))
 
 
+# =====================================================================
+# 🌟 NEW CRM / FOLLOW UP TAB
+# =====================================================================
+with tab_crm:
+    st.markdown("Monitor your inbox for recruiter replies and automate follow-up drip campaigns for unresponsive leads.")
+
+    st.subheader("📥 1. Scan Inbox for Replies")
+    st.write("Securely check your Gmail for replies from recruiters. Leads who replied will be automatically marked as 'Replied' and removed from the automated follow-up queue.")
+    
+    col_scan1, col_scan2 = st.columns([1, 3])
+    with col_scan1:
+        days_to_scan = st.number_input("Days back to scan", min_value=1, max_value=30, value=5)
+    
+    if st.button("🔍 Run IMAP Inbox Scan", use_container_width=True):
+        if not user_email or not email_password:
+             st.error("❌ Enter your Sender Email and Password/App Token in the sidebar profile block first!")
+        else:
+            with st.spinner(f"Scanning inbox for recent replies over the last {days_to_scan} days..."):
+                try:
+                    replies_found = scan_inbox_for_replies(
+                        days_back=days_to_scan,
+                        sender_email=user_email,
+                        sender_password=email_password,
+                    )
+                    st.success(f"✅ Inbox scan complete! Found {replies_found} new replies from your active leads.")
+                except Exception as e:
+                    st.error(f"Scan failed. Make sure IMAP is enabled in your Gmail settings. Error: {e}")
+
+    st.divider()
+
+    st.subheader("🚀 2. Execute Follow-Up Nudges")
+    st.write("The system will pull any leads who were emailed 3+ days ago and have not yet replied or reached their maximum follow-up limits.")
+    
+    # Fetch leads due for a nudge
+    followup_leads = get_leads_for_followup(days_threshold=3)
+    
+    if not followup_leads:
+        st.info("No leads are currently due for a follow-up. Check back tomorrow or ensure you have run the inbox scanner!")
+    else:
+        st.warning(f"🎯 **{len(followup_leads)} leads** are currently in the queue and due for a follow-up email.")
+        st.dataframe(pd.DataFrame(followup_leads), use_container_width=True, hide_index=True)
+        
+        if st.button("🔥 SEND ALL FOLLOW-UPS", type="primary", use_container_width=True):
+            if not user_email or not email_password:
+                st.error("❌ Enter your Sender Email and Password/App Token in the sidebar profile block!")
+            else:
+                with st.spinner("Dispatching contextual follow-up emails..."):
+                    try:
+                        dispatch_followups(
+                            followup_leads,
+                            global_cc=final_cc_string,
+                            smtp_server=smtp_server,
+                            smtp_port=smtp_port,
+                            sender_email=user_email,
+                            sender_password=email_password,
+                        )
+                        st.success(f"✅ Successfully dispatched {len(followup_leads)} follow-up emails! Database CRM status updated.")
+                        st.balloons()
+                    except Exception as e:
+                        st.error(f"Failed to send follow-ups: {e}")
+
+
 with tab2:
     st.markdown("Configure search targets and launch the data ingestion pipeline directly from the dashboard.")
 
@@ -390,8 +504,8 @@ with tab2:
         with st.spinner("Launching browser window... Please log in and close the window when finished."):
             try:
                 with sync_playwright() as p:
-                    context = p.chromium.launch_persistent_context(
-                        user_data_dir="./linkedin_session",
+                    context = get_chrome_browser_context(
+                        p,
                         headless=False,
                         viewport={"width": 1440, "height": 900},
                     )
@@ -400,9 +514,11 @@ with tab2:
                     page.wait_for_event("close", timeout=0)
                     context.close()
 
-                st.success("✅ Session seamlessly captured and saved to `./linkedin_session`!")
-            except Exception:
-                st.success("✅ Session closed and recorded.")
+                st.success("✅ Chrome profile session opened successfully. Log in and close the window to save the state.")
+            except FileNotFoundError as exc:
+                st.error(f"❌ Chrome profile not found: {exc}")
+            except Exception as exc:
+                st.error(f"❌ Browser launch failed: {exc}")
 
     st.divider()
 
@@ -411,7 +527,8 @@ with tab2:
     with col_s1:
         target_roles_input = st.text_input(
             "Search Query Targets (comma-separated)",
-            value="JAVA DEVELOPER C2C, DATA ANALYST C2C, PRODUCT MANAGER C2C",
+            value="Quantitative Developer C2C, ML Engineer C2C, AI Engineer C2C, Software Engineer C2C, Python Developer C2C, Financial Analyst C2C, Data Analyst C2C, Investment Banking Analyst C2C",
+            help="Enter the role name only. The engine will append strict C2C/contract filters and exclude hotlist/fulltime/bench posts.",
         )
     with col_s2:
         st.write("")

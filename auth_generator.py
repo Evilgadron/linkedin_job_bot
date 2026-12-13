@@ -2,6 +2,8 @@ import os
 import time
 from playwright.sync_api import sync_playwright
 
+from config import get_chrome_browser_context
+
 SESSION_DIR = "./linkedin_session"
 
 def generate_auth():
@@ -13,9 +15,16 @@ def generate_auth():
     os.makedirs(SESSION_DIR, exist_ok=True)
     
     with sync_playwright() as p:
-        # Launch a normal visible browser
-        browser = p.chromium.launch(headless=False)
-        context = browser.new_context(viewport={'width': 1280, 'height': 800})
+        try:
+            context = get_chrome_browser_context(
+                p,
+                headless=False,
+                viewport={'width': 1280, 'height': 800},
+            )
+        except FileNotFoundError as exc:
+            print(f"[❌] Chrome profile configuration error: {exc}")
+            return
+
         page = context.new_page()
         
         print("[*] Opening LinkedIn Login...")
@@ -39,8 +48,8 @@ def generate_auth():
         
         print(f"[✓] SUCCESS: Authentication perfectly saved to '{auth_path}'")
         print("[*] You may now close this terminal and run your Dashboard!")
-        
-        browser.close()
+
+        context.close()
 
 if __name__ == "__main__":
     generate_auth()

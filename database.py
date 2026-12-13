@@ -31,7 +31,7 @@ def get_connection(db_name: str = DB_NAME):
         conn.close()
 
 def init_db() -> None:
-    """Creates the leads table and ensures the resume_path column exists."""
+    """Creates the leads table and ensures the required columns exist."""
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
@@ -51,6 +51,11 @@ def init_db() -> None:
         # Ensure our new columns exist for existing databases
         _ensure_column(cursor, "leads", "post_url", "TEXT")
         _ensure_column(cursor, "leads", "resume_path", "TEXT")
+        
+        # --- NEW CRM / DRIP CAMPAIGN COLUMNS ---
+        _ensure_column(cursor, "leads", "status", "TEXT DEFAULT 'New'")
+        _ensure_column(cursor, "leads", "last_contact_date", "TEXT")
+        _ensure_column(cursor, "leads", "follow_up_count", "INTEGER DEFAULT 0")
 
 def lead_exists(email: str, target_role: str) -> bool:
     """Check duplicate before heavy LLM work (fast pre-filter)."""
@@ -99,12 +104,14 @@ def insert_lead(
     with get_connection() as conn:
         cursor = conn.cursor()
         try:
+            current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cursor.execute(
                 """
                 INSERT INTO leads
                     (date_found, target_role, detected_role, recruiter_name, recruiter_email,
-                     generated_subject, generated_body, raw_snippet, post_url, resume_path)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     generated_subject, generated_body, raw_snippet, post_url, resume_path, 
+                     status, last_contact_date, follow_up_count)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     datetime.now().strftime("%Y-%m-%d"),
@@ -116,9 +123,79 @@ def insert_lead(
                     body,
                     snippet,
                     post_url,
-                    resume_path
+                    resume_path,
+                    "New",          # Newly discovered lead, not yet emailed
+                    None,            # No contact timestamp until email is sent
+                    0               # 0 follow-ups sent so far
                 ),
             )
             return True
         except sqlite3.IntegrityError:
             return False
+
+# ==============================================================================
+# NEW CRM & DRIP CAMPAIGN FUNCTIONS
+# ==============================================================================
+
+def get_leads_for_followup(days_threshold: int = 3) -> list[dict]:
+    """Fetches leads that are due for a follow-up email."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        
+        # We want people who are still in the active funnel, but haven't hit the max follow-ups (2)
+        query = """
+            SELECT id, recruiter_name, recruiter_email, target_role, last_contact_date, follow_up_count 
+            FROM leads 
+            WHERE status IN ('Emailed', 'Followed Up 1') 
+            AND follow_up_count < 2
+            AND last_contact_date IS NOT NULL
+        """
+        cursor.execute(query)
+        rows = cursor.fetchall()
+        
+    follow_up_list = []
+    from datetime import datetime # Ensure datetime is available
+    current_time = datetime.now()
+    
+    for row in rows:
+        lead_id, name, email, role, last_contact, count = row
+        
+        # Protect against empty dates just in case
+        if not last_contact:
+            continue
+            
+        try:
+            last_date_obj = datetime.strptime(last_contact, "%Y-%m-%d %H:%M:%S")
+            days_since_contact = (current_time - last_date_obj).days
+            
+            # If enough days have passed, add them to the queue
+            if days_since_contact >= days_threshold:
+                follow_up_list.append({
+                    "id": lead_id,
+                    "Name": name,
+                    "Email": email,
+                    "Target Role": role,
+                    "Follow_Up_Count": count
+                })
+        except ValueError:
+            pass # Skip if date format is corrupted
+            
+    return follow_up_list
+
+def update_crm_status(email: str, new_status: str, increment_followup: bool = False) -> None:
+    """Updates a lead's status when they reply or when a follow-up is triggered."""
+    current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        
+        if increment_followup:
+            query = """
+                UPDATE leads 
+                SET status = ?, last_contact_date = ?, follow_up_count = follow_up_count + 1 
+                WHERE recruiter_email = ?
+            """
+            cursor.execute(query, (new_status, current_time, email))
+        else:
+            query = "UPDATE leads SET status = ?, last_contact_date = ? WHERE recruiter_email = ?"
+            cursor.execute(query, (new_status, current_time, email))

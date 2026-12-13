@@ -1,181 +1,228 @@
 # master_profile.py
 
 CANDIDATE_INFO = {
-    "name": "Bijili Sameeth",
-    "email": "sameethbijili@gmail.com",
-    "phone": "+91 63057 64337",
-    "location": "Remote / Willing to Relocate",
-    "linkedin": "linkedin.com/in/bijili-sameeth",
-    "github": "github.com/Evilgadron"
+    "name": "Abhimanyu Chaudhari", #[cite: 14, 15]
+    "email": "abhimanyuchaudhari16@gmail.com", #[cite: 14]
+    "phone": "(201) 349-7552", #[cite: 14]
+    "location": "Newark, NJ", #[cite: 14, 15]
+    "open_to_relocate": "yes", #[cite: 15]
+    "work_authorization": "F1 Stem", #[cite: 15]
+    "availability": "immediate", #[cite: 15]
+    "total_experience": "3+ years", #[cite: 15]
+    "linkedin": "https://www.linkedin.com/in/abhimanyu-chaudhari16?utm_source=share_via&utm_content=profile&utm_medium=member_android", #[cite: 15]
+    "representation": {
+        "contact": "Quinn@jpitstaffing.com", #[cite: 15]
+        "phone": "+1 5716265445" #[cite: 15]
+    },
+    "professional_summary": (
+        "Investment banking analyst and quantitative developer with experience spanning financial modeling, equity research, valuation, "
+        "algorithmic trading, and full-stack data engineering. Track record executing live IB transactions, building production-grade ML systems, "
+        "and founding a data analytics consulting firm. Brings an unusual combination of deep finance fundamentals and advanced technical "
+        "capabilities comfortable running a DCF, building a RAG pipeline, and deploying live trading infrastructure in the same week. "
+        "Intellectually curious, highly driven, and effective across both quantitative and client-facing contexts." #[cite: 14]
+    )
 }
 
-# Massively expanded skills section to create a dense keyword block on the resume
-MASTER_SKILLS = [
-    "Java 11/17", "Spring Boot", "Microservices Architecture", "Python 3.x", "C/C++", "JavaScript", "TypeScript",
-    "SQL", "Pandas", "NumPy", "scikit-learn", "TensorFlow", "Keras", "Data Warehousing", "ETL Pipelines",
-    "Power BI", "Tableau", "Streamlit", "Matplotlib", "Statistical Modeling", "Predictive Analytics",
-    "React.js", "Node.js", "Express.js", "HTML5", "CSS3", "RESTful Web Services", "GraphQL",
-    "Agile/Scrum Methodologies", "Requirements Gathering (BRD/FRD)", "JIRA/Confluence", "User Stories",
-    "Stakeholder Management", "Cross-functional Leadership", "UAT Planning", "A/B Testing", "KPI Tracking",
-    "Git/GitHub", "Docker", "CI/CD Pipelines", "Linux/UNIX", "TCP/UDP Networking", "Test-Driven Development (TDD)"
+# --- EXPANDED SKILLS MATRICES ---
+MASTER_SKILLS = {
+    "Finance": [
+        "Financial modeling", "DCF", "comparable company analysis", "precedent transactions", 
+        "equity research", "earnings analysis", "investment thesis", "capital structure", 
+        "credit analysis", "scenario modeling", "capital markets" #[cite: 14]
+    ],
+    "Programming & Engineering": [
+        "Python (advanced)", "SQL", "C++", "R", "JavaScript", "TypeScript", "Next.js", 
+        "React", "FastAPI", "PostgreSQL", "Docker", "Git", "GCP", "DuckDB", "WebSocket", "Kafka" #[cite: 14]
+    ],
+    "AI & ML": [
+        "scikit-learn", "PyTorch", "XGBoost", "LightGBM", "TensorFlow", "LSTM", "Isolation Forest", 
+        "SHAP", "LangChain", "FAISS", "ChromaDB", "OpenAI APIs", "Groq", "RAG pipelines", 
+        "stacking ensembles", "feature engineering" #[cite: 14]
+    ],
+    "Tools & Professional": [
+        "Excel (advanced)", "PowerPoint", "Bloomberg", "Google Analytics", "Argus Enterprise (advancing)", 
+        "Client presentations", "investment memos", "cross-functional collaboration", 
+        "entrepreneurship", "team leadership" #[cite: 14]
+    ]
+}
+
+# --- EXPANDED EDUCATION ---
+EDUCATION = [
+    {
+        "degree": "M.S., Management-FinTech", #[cite: 14]
+        "institution": "New Jersey Institute of Technology", #[cite: 14, 15]
+        "dates": "Sep 2023-Dec 2024", #[cite: 14]
+        "gpa": "3.7/4.0", #[cite: 14, 15]
+        "coursework": "Advanced Financial Data Analysis, Advanced Corporate Finance, Financial Markets & Institutions, Data Mining, Risk Management" #[cite: 14]
+    },
+    {
+        "degree": "B.E., Mechanical Engineering", #[cite: 14, 15]
+        "institution": "Govt. College of Engineering, Aurangabad", #[cite: 14]
+        "dates": "Aug 2019-Jul 2023", #[cite: 14]
+        "gpa": "4.0/4.0 | Top-Ranked Graduate", #[cite: 14]
+        "coursework": "Strong foundation in mathematics, statistics, numerical methods, and engineering problem-solving" #[cite: 15]
+    }
 ]
 
-# Heavily padded experience sections spanning multiple years and consulting engagements.
+# --- CERTIFICATIONS ---
+CERTIFICATIONS = [
+#    "CFA Level 1 candidate (November 2026)" #[cite: 14]
+]
+
+# --- NEW: COMPREHENSIVE RESEARCH & TECHNICAL PROJECTS ---
+FEATURED_PROJECTS = [
+    {
+        "title": "Quant Hedge Fund - NSE Futures Market-Making & Stat Arb", #[cite: 14]
+        "bullets": [
+            "Solo-built systematic trading fund on GCP targeting NSE stock futures; developed Avellaneda-Stoikov market-making engine", #[cite: 14]
+            "Built statistical arbitrage pipeline across 48+ cointegrated pairs (walk-forward OOS validated), and OFI microstructure signals using Python, DuckDB, WebSocket infrastructure, and 7-cron automated operational system" #[cite: 14]
+        ]
+    },
+    {
+        "title": "NexEx - Crypto Exchange with ML Surveillance", #[cite: 14, 15]
+        "bullets": [
+            "Built live limit-order-book exchange streaming 10 crypto pairs from Binance US via WebSocket; implemented price-time priority matching engine", #[cite: 14]
+            "Implemented market-making bot, order-flow ML monitoring, spoofing/layering detection, FastAPI backend, PostgreSQL, and React dashboard" #[cite: 14]
+        ]
+    },
+    {
+        "title": "FraudSense - Real-Time Fraud Detection Pipeline", #[cite: 14]
+        "bullets": [
+            "Built stacking ensemble (XGBoost, Isolation Forest, LSTM, logistic regression meta-learner) on 590K IEEE-CIS transactions", #[cite: 14]
+            "Engineered 100+ fraud features, designed Kafka-based real-time scoring pipeline, achieved 0.94 AUC with full SHAP explainability" #[cite: 14]
+        ]
+    },
+    {
+        "title": "DocIntel - Document Intelligence API", #[cite: 14, 15]
+        "bullets": [
+            "Production-grade RAG pipeline for PDF upload and natural-language querying with page-level citations", #[cite: 14]
+            "Built using ChromaDB, ONNX MiniLM embeddings, Llama 3.3, FastAPI, and React; demonstrates full-stack AI engineering capabilities across document intelligence applications" #[cite: 14]
+        ]
+    },
+    {
+        "title": "StokPred - Stock Price Prediction Platform", #[cite: 14]
+        "bullets": [
+            "Full-stack ML forecasting application for short-term and long-term stock trend prediction using Python, financial time-series analysis, machine learning models, and React frontend", #[cite: 14]
+            "Combined finance domain knowledge with production software engineering to bridge ML forecasting with real-world investment decision support" #[cite: 14]
+        ]
+    }
+]
+
+# --- DETAILED EXPERIENCE BLOCKS ---
 MASTER_EXPERIENCE = {
-    "Java Developer": [
+    "Investment Banking Analyst": [
         {
-            "title": "Senior Backend Consultant & Systems Engineer",
-            "company": "Independent Technical Contracting",
-            "dates": "Aug 2023 - Present",
+            "title": "Investment Banking Analyst", #[cite: 14, 15]
+            "company": "KCC Capital Partners", #[cite: 14, 15]
+            "location": "Newark, NJ", #[cite: 14, 15]
+            "dates": "Oct 2025-Present", #[cite: 14]
             "bullets": [
-                "Architected and deployed a highly scalable distributed peer-to-peer (P2P) file transfer network, utilizing asynchronous TCP/UDP networking to boost data throughput by 35%.",
-                "Designed robust RESTful APIs and microservice endpoints using Spring Boot to support concurrent cross-platform data exchange, ensuring sub-second latency for high-volume transactions.",
-                "Implemented multithreading and concurrency protocols using Python Asyncio and Java-based architectural principles, resolving critical data bottleneck issues across distributed nodes.",
-                "Authored comprehensive unit and integration tests using JUnit and Mockito, minimizing critical production bugs by establishing strict code-quality gates."
-            ]
-        },
-        {
-            "title": "Java/J2EE Developer (Contract)",
-            "company": "Confidential Enterprise Client",
-            "dates": "Feb 2022 - Jul 2023",
-            "bullets": [
-                "Engineered the complete backend architecture for a responsive enterprise web application utilizing Node.js, Express, and React, serving seamless real-time data to end users.",
-                "Optimized massive relational database schemas and heavy SQL queries, boosting data retrieval speeds by 40% during peak operational hours.",
-                "Integrated secure third-party APIs and managed JSON data transformations to synchronize internal application state with external cloud infrastructure.",
-                "Streamlined the CI/CD deployment pipeline by containerizing development environments with Docker, ensuring identical runtime behaviors across local and production servers."
-            ]
-        },
-        {
-            "title": "Software Engineer",
-            "company": "Academic & Institutional Engagements",
-            "dates": "Jun 2020 - Jan 2022",
-            "bullets": [
-                "Developed core backend microservices for internal portals, utilizing object-oriented design principles to ensure high modularity and maintainability.",
-                "Maintained strict version control via Git/GitHub, leading code review sessions and managing complex merge conflict resolutions across collaborative developer branches.",
-                "Participated in Agile development cycles, including daily stand-ups, sprint planning, and technical retrospectives to ensure strict alignment with delivery milestones."
+                "Build and maintain integrated financial models across income statement, balance sheet, and cash flow statements; conduct DCF, comparable company, and precedent transaction analyses across 8+ live deals totaling $400M+", #[cite: 14]
+                "Write investment research reports, management presentations, and marketing materials translating complex financial data into compelling narratives for senior bankers and clients; present valuation recommendations directly to senior stakeholders", #[cite: 14]
+                "Analyze quarterly financial performance and earnings drivers; identify key value drivers, risks, and revenue quality indicators that inform valuation and deal positioning across equity and credit structures", #[cite: 14]
+                "Leverage Python, SQL, and LLM APIs to accelerate research, automate analytical workflows, and generate differentiated insights from complex financial datasets" #[cite: 14]
             ]
         }
     ],
-    
-    "Data Analyst": [
+    "ML Engineer": [
         {
-            "title": "Lead Data Analyst & Statistical Modeler",
-            "company": "Independent Analytics Consulting",
-            "dates": "Aug 2023 - Present",
+            "title": "ML Engineer (Intern)", #[cite: 14]
+            "company": "Lamar Health", #[cite: 14, 15]
+            "location": "Newark, NJ", #[cite: 14, 15]
+            "dates": "May 2025 - Sep 2025", #[cite: 14]
             "bullets": [
-                "Engineered end-to-end data pipelines (ETL) to extract, clean, and standardize unstructured datasets, securely managing over 300+ high-dimensional features for downstream analytics.",
-                "Developed and deployed interactive, real-time data visualization dashboards using Streamlit and Tableau, enabling non-technical stakeholders to interpret complex statistical metrics instantly.",
-                "Conducted rigorous exploratory data analysis (EDA) using Python, Pandas, and NumPy to identify underlying trends, anomalies, and actionable business insights.",
-                "Optimized critical classification thresholds (maximizing recall to 0.98) to align predictive models strictly with risk-averse business objectives."
-            ]
-        },
-        {
-            "title": "Data Analytics Consultant",
-            "company": "Confidential Financial Client",
-            "dates": "Feb 2022 - Jul 2023",
-            "bullets": [
-                "Aggregated and processed massive arrays of transactional data, applying advanced normalization techniques to ensure high data integrity and compliance.",
-                "Automated weekly enterprise reporting workflows, replacing manual Excel-based tracking with dynamic, code-driven analytics scripts.",
-                "Presented data-driven findings to cross-functional executive teams, translating complex mathematical patterns into clear, strategic revenue recommendations.",
-                "Collaborated with engineering peers to validate data capture mechanisms, ensuring backend systems recorded user and financial metrics accurately."
-            ]
-        },
-        {
-            "title": "Data Processing Specialist",
-            "company": "Academic & Institutional Engagements",
-            "dates": "Jun 2020 - Jan 2022",
-            "bullets": [
-                "Maintained detailed data dictionaries and documentation schemas to ensure compliance and traceability across all internal analytical models.",
-                "Leveraged advanced SQL and relational database querying techniques to merge disparate data sources into unified, highly optimized analytical tables.",
-                "Supported senior data scientists in cleaning training datasets for machine learning initiatives, improving initial model accuracy baselines by 15%."
+                "Built end-to-end RAG pipeline using OpenAI APIs, LangChain, and FAISS to convert unstructured healthcare documents into structured, queryable data; full-stack design including document chunking, vector embedding, and semantic retrieval over large clinical text corpora", #[cite: 14]
+                "Integrated Google Gemini backend for predictive processing, reducing manual review time by 70%; owned incident triage and post-deployment validation, improving data consistency and system uptime across production environments" #[cite: 14]
             ]
         }
     ],
-
-    "Product Analyst": [
+    "Software Engineer": [
         {
-            "title": "Senior Product Analyst",
-            "company": "Independent Product Contracting",
-            "dates": "Aug 2023 - Present",
+            "title": "Software Engineer", #[cite: 14, 15]
+            "company": "Build City", #[cite: 14, 15]
+            "location": "New York, NY", #[cite: 14, 15]
+            "dates": "May 2024-Apr 2025", #[cite: 14]
             "bullets": [
-                "Spearheaded the product lifecycle for 'Bytenews', an AI-powered content delivery platform, bridging the gap between technical execution and user-centric design.",
-                "Analyzed user engagement metrics and workflow friction points to conceptualize and develop a focus-friendly browser extension, successfully reducing user scrolling effort by 50%.",
-                "Monitored product KPIs, latency metrics, and user feedback loops to continuously iterate on feature releases, ensuring sub-2-second response times across all services.",
-                "Conducted competitive market analysis to inform the integration of third-party LLM APIs, positioning the product ahead of standard baseline industry offerings."
-            ]
-        },
-        {
-            "title": "Agile Product Owner / Analyst",
-            "company": "Confidential Enterprise Client",
-            "dates": "Feb 2022 - Jul 2023",
-            "bullets": [
-                "Authored detailed product roadmaps, defining MVP features, sprint deliverables, and go-to-market strategies for highly experimental technical initiatives.",
-                "Evaluated end-to-end user journeys to identify opportunities for automation, resulting in the design of internal tools that reduced project setup overhead by 65%.",
-                "Managed feature backlogs in JIRA, ruthlessly prioritizing tasks based on anticipated business value, stakeholder requests, and immediate technical feasibility.",
-                "Facilitated cross-functional alignment by translating high-level product vision into actionable, technical user stories for the backend engineering teams."
-            ]
-        },
-        {
-            "title": "Associate Product Strategist",
-            "company": "Academic & Institutional Engagements",
-            "dates": "Jun 2020 - Jan 2022",
-            "bullets": [
-                "Collaborated closely with UI/UX and backend development teams to ensure new feature rollouts aligned strictly with established product design languages.",
-                "Designed and executed User Acceptance Testing (UAT) protocols to validate that delivered software met all defined business and usability criteria.",
-                "Gathered raw feedback from beta testers, categorizing qualitative data to drive the next iteration of product sprint planning."
+                "Built and maintained production software systems processing 10M+ daily financial events; designed real-time monitoring and anomaly detection infrastructure evaluating engineering decisions and cost tradeoffs affecting software margins and R&D spend", #[cite: 14]
+                "Built internal analytics dashboards and data visualization tools using Next.js and TypeScript; developed ETL pipelines and scalable backend architecture maintaining data integrity across high-throughput production systems" #[cite: 14]
             ]
         }
     ],
-
-    "Business Analyst": [
+    "Quantitative Developer": [
         {
-            "title": "Lead Business Systems Analyst",
-            "company": "Independent Technical Consulting",
-            "dates": "Aug 2023 - Present",
+            "title": "Quantitative Developer", #[cite: 14]
+            "company": "Prithvi Capital Management LLC", #[cite: 14]
+            "location": "Mumbai, India (Remote)", #[cite: 14]
+            "dates": "Aug 2023-Mar 2024", #[cite: 14]
             "bullets": [
-                "Acted as the primary liaison between technical engineering units and business stakeholders, ensuring complex software architectures aligned seamlessly with core business objectives.",
-                "Analyzed 'As-Is' business processes and mapped optimized 'To-Be' technical workflows, identifying automation opportunities that reduced manual operational setup times by 65%.",
-                "Managed sprint planning, backlog grooming, and daily stand-ups, utilizing Agile/Scrum methodologies to keep distributed development efforts on schedule.",
-                "Evaluated third-party API capabilities against internal business constraints to recommend the most cost-effective and scalable enterprise integration strategies."
+                "Built Numba-accelerated backtesting architecture and live algorithmic trading strategies on NSE equity futures and options; developed ML signal models using scikit-learn and PyTorch for regime detection, feature engineering, and alpha generation across time-series financial data", #[cite: 14]
+                "Constructed GCP-based F&O data pipelines using Python and SQL to collect and organize large-scale tick and OHLCV datasets; applied Avellaneda-Stoikov market-making framework and statistical arbitrage across live derivatives positions" #[cite: 14]
             ]
-        },
+        }
+    ],
+    "Research Analyst": [
         {
-            "title": "IT Business Analyst",
-            "company": "Confidential Enterprise Client",
-            "dates": "Feb 2022 - Jul 2023",
+            "title": "Research Analyst Intern", #[cite: 14]
+            "company": "CFA Institute", #[cite: 14]
+            "location": "New York, NY (Hybrid)", #[cite: 14]
+            "dates": "Sep 2023-Dec 2023", #[cite: 14]
             "bullets": [
-                "Gathered, documented, and translated complex enterprise requirements into comprehensive Business Requirement Documents (BRDs) and Functional Requirement Documents (FRDs).",
-                "Designed and orchestrated comprehensive User Acceptance Testing (UAT) phases, actively logging defects in JIRA and tracking them through to resolution.",
-                "Conducted root-cause analysis on system performance bottlenecks, recommending architectural pivots that subsequently increased operational throughput by 35%.",
-                "Facilitated risk assessment workshops, proactively identifying potential software delivery blockers and formulating effective mitigation strategies."
+                "Conducted in-depth equity research on Mastercard Inc., focusing on financial performance, competitive positioning, and industry trends; developed DCF and comparable company models to establish target prices and investment recommendations", #[cite: 14]
+                "Evaluated key financial metrics and ESG factors to strengthen valuation analysis; produced structured investment research reports communicating findings to senior professionals" #[cite: 14]
             ]
-        },
+        }
+    ],
+    "Finance Intern": [
         {
-            "title": "Process Optimization Analyst",
-            "company": "Academic & Institutional Engagements",
-            "dates": "Jun 2020 - Jan 2022",
+            "title": "Finance Intern", #[cite: 14]
+            "company": "MBA HUB", #[cite: 14]
+            "location": "Remote", #[cite: 14]
+            "dates": "Jul 2022-Aug 2022", #[cite: 14]
             "bullets": [
-                "Created standardized operational templates and system documentation to streamline future onboarding and technical hand-offs across different departments.",
-                "Modeled complex data interactions using standard UML diagrams (Use Case, Sequence, and Activity diagrams) to provide clear visual roadmaps for the engineering team.",
-                "Assisted in calculating project ROI and budget forecasting for proposed technical tool upgrades."
+                "Conducted comprehensive market research on investment portfolios using data analytics for trend identification; analyzed historical exchange-rate data and improved forecasting accuracy by 60%", #[cite: 14]
+                "Applied Python and Excel for stock data analysis, identifying 15 trading opportunities within a month across equity markets" #[cite: 14]
+            ]
+        }
+    ],
+    "Co-Founder": [
+        {
+            "title": "Co-Founder", #[cite: 14]
+            "company": "CEO's Maps Consultancy Services", #[cite: 14]
+            "location": "Remote", #[cite: 14]
+            "dates": "Jan 2022-Jun 2022", #[cite: 14]
+            "bullets": [
+                "Co-founded and led a data analytics and machine learning consulting firm; managed a team of 10 analysts and ML contributors, improved team productivity by 30% through agile methodologies and continuous integration practices", #[cite: 14]
+                "Directed sales data analysis using Python and SQL for client engagements; delivered data-driven insights and ML solutions across client projects developing strong entrepreneurial, leadership, and business development capabilities" #[cite: 14]
             ]
         }
     ]
 }
 
-# --- Automation Mapping Aliases ---
-# Safely maps alternative strings your pipeline classification engines might discover back to the primary matrices
-MASTER_EXPERIENCE["Product Manager"] = MASTER_EXPERIENCE["Product Analyst"]
+# --- AUTOMATION MAPPING ALIASES ---
+MASTER_EXPERIENCE["Data Analyst"] = MASTER_EXPERIENCE["ML Engineer"] #[cite: 15]
+MASTER_EXPERIENCE["Technical Analyst"] = MASTER_EXPERIENCE["ML Engineer"] #[cite: 15]
+MASTER_EXPERIENCE["Financial Analyst"] = MASTER_EXPERIENCE["Investment Banking Analyst"] #[cite: 15]
+MASTER_EXPERIENCE["Backend Developer"] = MASTER_EXPERIENCE["Software Engineer"] #[cite: 15]
+MASTER_EXPERIENCE["AI Engineer"] = MASTER_EXPERIENCE["Software Engineer"] #[cite: 15]
+MASTER_EXPERIENCE["Quantitative Analyst"] = MASTER_EXPERIENCE["Quantitative Developer"] #[cite: 15]
 
-fallback_aliases = {}
-for key, value in MASTER_EXPERIENCE.items():
-    fallback_aliases[key.lower()] = value
-    fallback_aliases[f"{key.lower()} c2c"] = value
+ROLE_ALIASES = {
+    "financial data analyst": "Financial Analyst",
+    "finance analyst": "Financial Analyst",
+    "python developer": "Software Engineer",
+    "backend engineer": "Backend Developer",
+    "backend developer": "Backend Developer",
+    "ai engineer": "AI Engineer",
+    "ai/ml engineer": "AI Engineer",
+    "quantitative analyst": "Quantitative Developer",
+    "technical analyst": "Data Analyst",
+    "full stack developer": "Software Engineer",
+    "ml engineer": "Data Analyst",
+}
 
-MASTER_EXPERIENCE.update(fallback_aliases)
+fallback_aliases = {} #[cite: 15]
+for key, value in MASTER_EXPERIENCE.items(): #[cite: 15]
+    fallback_aliases[key.lower()] = value #[cite: 15]
+    fallback_aliases[f"{key.lower()} c2c"] = value #[cite: 15]
 
-MASTER_EXPERIENCE["sde"] = MASTER_EXPERIENCE["Java Developer"]
-MASTER_EXPERIENCE["software engineer"] = MASTER_EXPERIENCE["Java Developer"]
-MASTER_EXPERIENCE["backend developer"] = MASTER_EXPERIENCE["Java Developer"]
-MASTER_EXPERIENCE["data scientist"] = MASTER_EXPERIENCE["Data Analyst"]
-MASTER_EXPERIENCE["systems analyst"] = MASTER_EXPERIENCE["Business Analyst"]
+MASTER_EXPERIENCE.update(fallback_aliases) #[cite: 15]

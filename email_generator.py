@@ -3,6 +3,8 @@
 Optimizations:
 - Multi-Model AI Router: Automatically fails over to backup models if the primary LLM crashes.
 - Bulletproof Signature Generation: Bypasses regex entirely by hardcoding the sign-off outside LLM influence.
+- Scannable Recruiter Format: Short, high-signal body (hook + 2-3 tailored bullets + quick-glance
+  logistics) instead of a full profile dump, so a recruiter can evaluate fit in seconds.
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ Task: Output a JSON object with EXACTLY these three keys:
 Respond ONLY with valid JSON. Do not include markdown formatting outside the JSON brackets.
 Example format:
 {{
-    "subject": "Application: Senior Java Developer (C2C)",
+    "subject": "Application: Senior Java Developer (C2C) - Open to Relocate",
     "opening_hook": "My background aligns well with your requirements for microservices architecture.",
     "experience_bullets": [
         "Built scalable backend systems using Spring Boot.",
@@ -88,6 +90,15 @@ def _normalize_candidate_profile(profile: Mapping[str, Any]) -> dict[str, str]:
 
     return normalized
 
+def _add_job_description_to_body(body: str, post_text: str, post_url: str) -> str:
+    """Append a brief job description to the email body if the post text is not empty."""
+    post_ref = f" ({post_url})" if post_url else ""
+
+    if post_text.strip():
+        truncated_post = post_text[:300] + ("... more" if len(post_text) > 300 else "") + (f"\n Linkedin Job Link: {post_ref}" if post_ref else "")
+        return f"{body}\n\nJob Description:\n{truncated_post}"
+    return body
+
 
 def _format_experience_bullets(bullets: Any) -> str:
     if isinstance(bullets, list) and bullets:
@@ -96,13 +107,6 @@ def _format_experience_bullets(bullets: Any) -> str:
         "- Extensive background leading multi-tier system transformations using modern frameworks.\n"
         "- Proven experience streamlining CI/CD pipelines and driving technical infrastructure upgrades."
     )
-
-
-def _build_job_description_section(post_text: str) -> str:
-    text = post_text.strip()
-    if not text:
-        return ""
-    return f"Job Description:\n{text}\n\n"
 
 
 def _call_llm_with_fallback(prompt: str) -> dict[str, Any]:
@@ -142,6 +146,8 @@ def _call_llm_with_fallback(prompt: str) -> dict[str, Any]:
 def generate_personalized_email(
     post_text: str, target_role: str, recipient_name: str, post_url: str = ""
 ) -> Tuple[str, str]:
+    # Import the additional dictionaries and lists from master_profile
+    from master_profile import CANDIDATE_INFO, MASTER_SKILLS, EDUCATION
     
     candidate = _normalize_candidate_profile(CANDIDATE_INFO)
     recipient = recipient_name.strip() or "Hiring Team"
@@ -150,39 +156,69 @@ def generate_personalized_email(
     parsed = _call_llm_with_fallback(prompt)
 
     # Fallbacks if LLM completely fails
-    subject = parsed.get("subject", f"Application: {target_role} (C2C) - {candidate['name']}")
+    subject = parsed.get("subject", f"Application: {target_role} (C2C) - {candidate['name']} - Open to Relocate")
     opening_hook = parsed.get(
         "opening_hook", 
         "My technical background aligns perfectly with the requirements outlined in your job post, particularly in designing scalable applications and driving cross-functional delivery."
     )
-    bullets = _format_experience_bullets(parsed.get("experience_bullets", []))
-    job_description_section = _build_job_description_section(post_text)
+    experience_bullets = _format_experience_bullets(parsed.get("experience_bullets"))
 
-    # The hardcoded signature block guarantees the LLM cannot hallucinate the name
+    # --- Condensed, scannable profile snippets ---
+
+    # Top 5-6 skills only (not the full catalog) - pick the first couple items
+    # from each category so the list stays tight and readable at a glance.
+    top_skills: list[str] = []
+    for _category, skills in MASTER_SKILLS.items():
+        for skill in skills:
+            if skill and skill not in top_skills:
+                top_skills.append(skill)
+            if len(top_skills) >= 8:
+                break
+        if len(top_skills) >= 8:
+            break
+    skills_line = ", ".join(top_skills)
+
+    # Single-line highest degree instead of the full education history
+    education_line = ""
+    if EDUCATION:
+        top_edu = EDUCATION[0]
+        education_line = (
+            f"{top_edu.get('degree', '')} - {top_edu.get('institution', '')} "
+            f"({top_edu.get('dates', '')})"
+        ).strip(" -")
+
+    # Logistics condensed into one quick-glance line
+    location = CANDIDATE_INFO.get("location", "Not specified")
+    relocate = CANDIDATE_INFO.get("open_to_relocate", "Not specified")
+    work_auth = CANDIDATE_INFO.get("work_authorization", "Not specified")
+    availability = CANDIDATE_INFO.get("availability", "Immediately (0-7 days)")
+    total_exp = CANDIDATE_INFO.get("total_experience", "Not specified")
+
+    post_ref = f" ({post_url})" if post_url else ""
+
+    job_description = _add_job_description_to_body("", post_text, post_url)  # Append job description if available
+
+
+    # Short, high-signal body: hook up top, tailored bullets, one-line logistics,
+    # contact info, resume mention, and a low-friction CTA. No full skills/education
+    # dump and no job description pasted back - the recruiter already has that.
     body = (
         f"Hi {recipient},\n\n"
-        f"I came across your recent LinkedIn post regarding the {target_role} opening "
-        f"{f'({post_url}) ' if post_url else ''}and wanted to express my interest. "
+        f"I saw your {target_role} opening{post_ref} and wanted to reach out - "
         f"{opening_hook}\n\n"
-        f"Here is a snapshot of my qualifications for your review:\n\n"
-        f"Professional Summary:\n"
-        f"Highly accomplished IT Consultant specializing in architecting scalable enterprise solutions, "
-        f"optimizing cloud-native frameworks, and executing end-to-end software delivery pipelines.\n\n"
-        f"Experience Highlights:\n"
-        f"{bullets}\n\n"
-        f"Education Summary:\n"
-        f"- Bachelor's Degree in Computer Science / Information Technology\n"
-        f"- Advanced Technical Certifications\n\n"
-        f"Contact Details:\n"
-        f"- Phone: {candidate['phone']}\n"
-        f"- Email: {candidate['email']}\n"
-        f"- LinkedIn: {candidate['linkedin']}\n\n"
-        f"{job_description_section}"
-        f"I operate exclusively on a Corp-to-Corp (C2C) model, possess clear communication skills, "
-        f"and am available to transition immediately (0-7 days notice). I have attached my custom "
-        f"tailored resume for your consideration. Let me know if you have an open slot in your schedule to sync up.\n\n"
-        f"Best regards,\n"
-        f"{candidate['name']}" 
+        f"Quick highlights:\n"
+        f"{experience_bullets}\n\n"
+        f"Snapshot: {total_exp} experience | {location} | {availability} | "
+        f"{work_auth} | Relocation: {relocate}\n"
+        f"{f'Education: {education_line}' + chr(10) if education_line else ''}"
+        f"Core skills: {skills_line}\n\n"
+        f"I work on a Corp-to-Corp (C2C) basis and can move quickly - Open to Relocation - resume attached. "
+        f"Happy to jump on a quick call if this looks like a fit.\n\n"
+        f"Best,\n"
+        f"{candidate['name']}\n"
+        f"{candidate['phone']} | {candidate['email']} | {candidate['linkedin']}"
+        f"\n-------------------------------------------------------------------\n"
+        f"{job_description}"
     )
 
     return subject, body

@@ -27,6 +27,44 @@ _SELF_PROMO_MARKERS = (
     "hire me",
     "my resume",
     "seeking opportunities",
+    "resume attached",
+    "please find my resume",
+    "currently available",
+    "available immediately",
+)
+
+_C2C_REQUIREMENT_MARKERS = (
+    "c2c",
+    "corp to corp",
+    "corp-to-corp",
+    "corp2corp",
+    "1099",
+)
+
+# ==============================================================================
+# NEW: GATE 1 - TOXIC C2C & BENCH SALES MARKERS
+# ==============================================================================
+_TOXIC_C2C_MARKERS = (
+    "w2 only",
+    "only w2",
+    "no c2c",
+    "not c2c",
+    "no corp to corp",
+    "no third party",
+    "no 3rd party",
+    "no h1b",
+    "on my bench",
+    "available on bench",
+    "available consultants",
+    "available consultant",
+    "hotlist",
+    "hotline",
+    "bench sales",
+    "benchsales",
+    "looking for new opportunities",
+    "please find my",
+    "my hotlist",
+    "resume attached",
 )
 
 _ROLE_SIGNATURES: dict[str, list[tuple[str, int]]] = {
@@ -134,11 +172,23 @@ def analyze_hiring_post(text):
     """
     text_lower = text.lower()
 
-    if _contains_any(text_lower, _SELF_PROMO_MARKERS) and not _contains_any(text_lower, _HIRING_MARKERS):
-        return False, None
+    # --- GATE 1: INSTANT TOXIC KEYWORD REJECTION ---
+    if _contains_any(text_lower, _TOXIC_C2C_MARKERS):
+        print("    [⚠️] Rejected at Gate 1: Found Toxic W2/Bench/Candidate phrase.")
+        return False, "Rejected: W2/Bench/Candidate Keyword"
 
+    # Reject if it doesn't even mention that they are hiring
     if not _contains_any(text_lower, _HIRING_MARKERS):
-        return False, None
+        return False, "Rejected: Not a Hiring Post"
+
+    # Require a clear C2C/contract marker to avoid roles that are not C2C.
+    if not _contains_any(text_lower, _C2C_REQUIREMENT_MARKERS):
+        print("    [⚠️] Rejected at Gate 2: Missing explicit C2C / contract marker.")
+        return False, "Rejected: Not a C2C Hiring Post"
+
+    # Reject candidate-style self-promotion posts even if they contain hiring-like words.
+    if _contains_any(text_lower, _SELF_PROMO_MARKERS):
+        return False, "Rejected: Self Promo / Candidate"
 
     scores = {role: _score_role(text_lower, signatures) for role, signatures in _ROLE_SIGNATURES.items()}
     best_role = max(scores, key=lambda role: scores[role])
@@ -165,3 +215,47 @@ def extract_recruiter_name(raw_text):
             if len(first_name) > 1 and first_name.isalpha():
                 return first_name
     return "Recruiter"
+
+import requests
+
+import requests
+
+OLLAMA_URL = "http://localhost:11434/api/generate"
+
+def clean_messy_post(raw_text: str, target_role: str) -> str:
+    """
+    Cleans a messy LinkedIn post into a structured Job Description.
+    Strips recruiter spam, hashtags, and unrelated jobs.
+    """
+    if not raw_text or len(raw_text) < 100:
+        return raw_text # Too short to be a messy post
+
+    prompt = f"""
+    You are an expert technical data extractor. 
+    Extract ONLY the job description, requirements, and technical skills specifically for the '{target_role}' role from the text below.
+    
+    Rules:
+    1. Remove all recruiter names, emails, hashtags, and contact info.
+    2. If multiple jobs are listed, IGNORE the others and ONLY output details for '{target_role}'.
+    3. Return a clean, professional Job Description. Do not include conversational filler.
+
+    Raw Post:
+    {raw_text[:1500]}
+    """
+    
+    try:
+        response = requests.post(
+            OLLAMA_URL,
+            json={"model": "llama3.2:latest", "prompt": prompt, "stream": False},
+            timeout=15
+        )
+        if response.status_code == 200:
+            clean_jd = response.json().get("response", "").strip()
+            # Ensure the LLM actually returned a substantial string
+            if len(clean_jd) > 50: 
+                return clean_jd
+    except Exception as e:
+        print(f"    [⚠️] LLM JD Cleaner fallback triggered: {e}")
+        
+    # Fallback: Just return the raw text but strip excess blank lines
+    return "\n".join([line for line in raw_text.split('\n') if line.strip()])
